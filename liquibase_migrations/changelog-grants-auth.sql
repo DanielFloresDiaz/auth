@@ -78,23 +78,11 @@ GRANT SELECT ON "auth".projects TO rl_auth_user_role;
 --rollback REVOKE SELECT ON "auth".projects FROM rl_auth_user_role;
 
 --changeset solomon.auth:grant:10 labels:auth context:auth
---comment: grant read on usage summary tables to solomon_auth_user_role; writes to solomon_auth_admin_role
-GRANT SELECT ON "auth".organization_usage_summary TO solomon_auth_user_role;
-GRANT SELECT ON "auth".project_usage_summary TO solomon_auth_user_role;
-GRANT SELECT ON "auth".user_usage_summary TO solomon_auth_user_role;
-GRANT SELECT ON "auth".api_key_usage_summary TO solomon_auth_user_role;
-GRANT INSERT, UPDATE, DELETE ON "auth".organization_usage_summary TO solomon_auth_admin_role;
-GRANT INSERT, UPDATE, DELETE ON "auth".project_usage_summary TO solomon_auth_admin_role;
-GRANT INSERT, UPDATE, DELETE ON "auth".user_usage_summary TO solomon_auth_admin_role;
-GRANT INSERT, UPDATE, DELETE ON "auth".api_key_usage_summary TO solomon_auth_admin_role;
---rollback REVOKE SELECT ON "auth".organization_usage_summary FROM solomon_auth_user_role;
---rollback REVOKE SELECT ON "auth".project_usage_summary FROM solomon_auth_user_role;
---rollback REVOKE SELECT ON "auth".user_usage_summary FROM solomon_auth_user_role;
---rollback REVOKE SELECT ON "auth".api_key_usage_summary FROM solomon_auth_user_role;
---rollback REVOKE INSERT, UPDATE, DELETE ON "auth".organization_usage_summary FROM solomon_auth_admin_role;
---rollback REVOKE INSERT, UPDATE, DELETE ON "auth".project_usage_summary FROM solomon_auth_admin_role;
---rollback REVOKE INSERT, UPDATE, DELETE ON "auth".user_usage_summary FROM solomon_auth_admin_role;
---rollback REVOKE INSERT, UPDATE, DELETE ON "auth".api_key_usage_summary FROM solomon_auth_admin_role;
+--comment: grant api_key_replacements access (written on API key recreate, read by product usage analytics)
+GRANT SELECT, INSERT, UPDATE ON "auth".api_key_replacements TO solomon_auth_user_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".api_key_replacements TO solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".api_key_replacements FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE ON "auth".api_key_replacements FROM solomon_auth_user_role;
 
 --changeset solomon.auth:grant:11 labels:auth context:auth
 --comment: grant SELECT on api_keys to rl_auth_user_role
@@ -120,11 +108,6 @@ GRANT INSERT, SELECT ON "auth".whitelist_requests TO auth_admin;
 GRANT INSERT, SELECT, UPDATE, DELETE ON "auth".whitelist_confirmations TO auth_admin;
 --rollback REVOKE INSERT, SELECT, UPDATE, DELETE ON "auth".whitelist_confirmations FROM auth_admin;
 
---changeset solomon.auth:grant:14 labels:auth context:auth
---comment: allow org admins to reassign api_key_usage_summary on API key recreate (RLS still scopes rows)
-GRANT UPDATE ON "auth".api_key_usage_summary TO solomon_auth_user_role;
---rollback REVOKE UPDATE ON "auth".api_key_usage_summary FROM solomon_auth_user_role;
-
 --changeset solomon.auth:grant:15 labels:auth context:auth
 --comment: credit auto-buyout settings for the API and buyout requests for the scheduler
 GRANT SELECT ON "auth".organizations_credit_auto_buyout TO solomon_auth_user_role;
@@ -135,4 +118,37 @@ GRANT SELECT, INSERT, UPDATE ON "auth".organizations_credit_buyout_requests TO s
 --rollback REVOKE SELECT, INSERT, UPDATE ON "auth".organizations_credit_auto_buyout FROM solomon_auth_admin_role;
 --rollback REVOKE SELECT, INSERT ON "auth".organizations_credit_buyout_requests FROM solomon_auth_user_role;
 --rollback REVOKE SELECT ON "auth".organizations_credit_auto_buyout FROM solomon_auth_user_role;
+
+--changeset solomon.auth:grant:16 labels:auth context:auth
+--comment: API key and client spend limit config (read by scheduler, managed by admin role) and runtime spent tables
+GRANT USAGE ON TYPE "auth"."spend_limit_interval" TO solomon_auth_user_role;
+GRANT SELECT ON "auth".api_key_spend_limits TO solomon_auth_user_role;
+GRANT SELECT ON "auth".organization_client_spend_limits TO solomon_auth_user_role;
+GRANT SELECT ON "auth".user_spend_limits TO solomon_auth_user_role;
+GRANT SELECT, INSERT, UPDATE ON "auth".api_key_periodic_spent TO solomon_auth_user_role;
+GRANT SELECT, INSERT, UPDATE ON "auth".api_key_total_spent TO solomon_auth_user_role;
+GRANT SELECT, INSERT, UPDATE ON "auth".user_periodic_spent TO solomon_auth_user_role;
+GRANT SELECT, INSERT, UPDATE ON "auth".user_total_spent TO solomon_auth_user_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".api_key_spend_limits TO solomon_auth_admin_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".organization_client_spend_limits TO solomon_auth_admin_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".user_spend_limits TO solomon_auth_admin_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".api_key_periodic_spent TO solomon_auth_admin_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".api_key_total_spent TO solomon_auth_admin_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".user_periodic_spent TO solomon_auth_admin_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".user_total_spent TO solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".user_total_spent FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".user_periodic_spent FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".api_key_total_spent FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".api_key_periodic_spent FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".user_spend_limits FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".organization_client_spend_limits FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".api_key_spend_limits FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE ON "auth".user_total_spent FROM solomon_auth_user_role;
+--rollback REVOKE SELECT, INSERT, UPDATE ON "auth".user_periodic_spent FROM solomon_auth_user_role;
+--rollback REVOKE SELECT, INSERT, UPDATE ON "auth".api_key_total_spent FROM solomon_auth_user_role;
+--rollback REVOKE SELECT, INSERT, UPDATE ON "auth".api_key_periodic_spent FROM solomon_auth_user_role;
+--rollback REVOKE SELECT ON "auth".user_spend_limits FROM solomon_auth_user_role;
+--rollback REVOKE SELECT ON "auth".organization_client_spend_limits FROM solomon_auth_user_role;
+--rollback REVOKE SELECT ON "auth".api_key_spend_limits FROM solomon_auth_user_role;
+--rollback REVOKE USAGE ON TYPE "auth"."spend_limit_interval" FROM solomon_auth_user_role;
 

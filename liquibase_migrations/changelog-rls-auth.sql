@@ -112,70 +112,17 @@ END $$;
 --rollback DROP POLICY IF EXISTS organizations_delete_policy ON "auth".organizations;
 
 --changeset solomon.auth-rls:7 labels:auth context:auth
---comment: create rls policy on organization_usage_summary table
-ALTER TABLE "auth".organization_usage_summary ENABLE ROW LEVEL SECURITY;
+--comment: create rls policy on api_key_replacements (same scope as api_keys: org admin or project_admin)
+ALTER TABLE "auth".api_key_replacements ENABLE ROW LEVEL SECURITY;
 DO $$ BEGIN
-    CREATE POLICY organization_usage_summary_policy ON "auth".organization_usage_summary
+    CREATE POLICY api_key_replacements_policy ON "auth".api_key_replacements
     FOR ALL
     USING (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))
-    )
-    WITH CHECK (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))
-    );
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---rollback DROP POLICY IF EXISTS organization_usage_summary_policy ON "auth".organization_usage_summary;
-
---changeset solomon.auth-rls:8 labels:auth context:auth
---comment: create rls policy on user_usage_summary table
-ALTER TABLE "auth".user_usage_summary ENABLE ROW LEVEL SECURITY;
-DO $$ BEGIN
-    CREATE POLICY user_usage_summary_policy ON "auth".user_usage_summary
-    FOR ALL
-    USING (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key')) OR
-        (user_id = current_setting('app.current_owner', true)::uuid)
-    )
-    WITH CHECK (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key')) OR
-        (user_id = current_setting('app.current_owner', true)::uuid)
-    );
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---rollback DROP POLICY IF EXISTS user_usage_summary_policy ON "auth".user_usage_summary;
-
---changeset solomon.auth-rls:9 labels:auth context:auth
---comment: create rls policy on api_key_usage_summary table
-ALTER TABLE "auth".api_key_usage_summary ENABLE ROW LEVEL SECURITY;
-DO $$ BEGIN
-    CREATE POLICY api_key_usage_summary_policy ON "auth".api_key_usage_summary
-    FOR ALL
-    USING (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))
-    )
-    WITH CHECK (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))
-    );
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---rollback DROP POLICY IF EXISTS api_key_usage_summary_policy ON "auth".api_key_usage_summary;
-
---changeset solomon.auth-rls:10 labels:auth context:auth
---comment: allow project_admin on organization_usage_summary scoped by project_id
-DROP POLICY IF EXISTS organization_usage_summary_policy ON "auth".organization_usage_summary;
-DO $$ BEGIN
-    CREATE POLICY organization_usage_summary_policy ON "auth".organization_usage_summary
-    FOR ALL
-    USING (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))
+        (
+            organization_id = current_setting('app.current_organization', true)::uuid
+            AND
+            current_setting('app.organization_role', true)::text IN ('admin', 'api_key', 'client')
+        )
         OR
         (
             current_setting('app.organization_role', true)::text = 'project_admin'
@@ -184,8 +131,11 @@ DO $$ BEGIN
         )
     )
     WITH CHECK (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))
+        (
+            organization_id = current_setting('app.current_organization', true)::uuid
+            AND
+            current_setting('app.organization_role', true)::text = 'admin'
+        )
         OR
         (
             current_setting('app.organization_role', true)::text = 'project_admin'
@@ -195,90 +145,5 @@ DO $$ BEGIN
     );
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
---rollback DROP POLICY IF EXISTS organization_usage_summary_policy ON "auth".organization_usage_summary;
---rollback DO $$ BEGIN CREATE POLICY organization_usage_summary_policy ON "auth".organization_usage_summary FOR ALL USING ((organization_id = current_setting('app.current_organization', true)::uuid AND current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))) WITH CHECK ((organization_id = current_setting('app.current_organization', true)::uuid AND current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-
---changeset solomon.auth-rls:11 labels:auth context:auth
---comment: allow project_admin on user_usage_summary scoped by project_id
-DROP POLICY IF EXISTS user_usage_summary_policy ON "auth".user_usage_summary;
-DO $$ BEGIN
-    CREATE POLICY user_usage_summary_policy ON "auth".user_usage_summary
-    FOR ALL
-    USING (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key')) OR
-        (user_id = current_setting('app.current_owner', true)::uuid)
-        OR
-        (
-            current_setting('app.organization_role', true)::text = 'project_admin'
-            AND
-            current_setting('app.current_project', true)::uuid = project_id
-        )
-    )
-    WITH CHECK (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key')) OR
-        (user_id = current_setting('app.current_owner', true)::uuid)
-        OR
-        (
-            current_setting('app.organization_role', true)::text = 'project_admin'
-            AND
-            current_setting('app.current_project', true)::uuid = project_id
-        )
-    );
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---rollback DROP POLICY IF EXISTS user_usage_summary_policy ON "auth".user_usage_summary;
---rollback DO $$ BEGIN CREATE POLICY user_usage_summary_policy ON "auth".user_usage_summary FOR ALL USING (((organization_id = current_setting('app.current_organization', true)::uuid AND current_setting('app.organization_role', true)::text IN ('admin', 'api_key')) OR (user_id = current_setting('app.current_owner', true)::uuid))) WITH CHECK (((organization_id = current_setting('app.current_organization', true)::uuid AND current_setting('app.organization_role', true)::text IN ('admin', 'api_key')) OR (user_id = current_setting('app.current_owner', true)::uuid))); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-
---changeset solomon.auth-rls:12 labels:auth context:auth
---comment: allow project_admin on api_key_usage_summary scoped by project_id
-DROP POLICY IF EXISTS api_key_usage_summary_policy ON "auth".api_key_usage_summary;
-DO $$ BEGIN
-    CREATE POLICY api_key_usage_summary_policy ON "auth".api_key_usage_summary
-    FOR ALL
-    USING (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))
-        OR
-        (
-            current_setting('app.organization_role', true)::text = 'project_admin'
-            AND
-            current_setting('app.current_project', true)::uuid = project_id
-        )
-    )
-    WITH CHECK (
-        (organization_id = current_setting('app.current_organization', true)::uuid AND
-        current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))
-        OR
-        (
-            current_setting('app.organization_role', true)::text = 'project_admin'
-            AND
-            current_setting('app.current_project', true)::uuid = project_id
-        )
-    );
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---rollback DROP POLICY IF EXISTS api_key_usage_summary_policy ON "auth".api_key_usage_summary;
---rollback DO $$ BEGIN CREATE POLICY api_key_usage_summary_policy ON "auth".api_key_usage_summary FOR ALL USING ((organization_id = current_setting('app.current_organization', true)::uuid AND current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))) WITH CHECK ((organization_id = current_setting('app.current_organization', true)::uuid AND current_setting('app.organization_role', true)::text IN ('admin', 'api_key'))); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-
---changeset solomon.auth-rls:13 labels:auth context:auth
---comment: create rls policy on project_usage_summary for project_admin
-ALTER TABLE "auth".project_usage_summary ENABLE ROW LEVEL SECURITY;
-DO $$ BEGIN
-    CREATE POLICY project_usage_summary_policy ON "auth".project_usage_summary
-    FOR ALL
-    USING (
-        current_setting('app.organization_role', true)::text = 'project_admin'
-        AND
-        current_setting('app.current_project', true)::uuid = project_id
-    )
-    WITH CHECK (
-        current_setting('app.organization_role', true)::text = 'project_admin'
-        AND
-        current_setting('app.current_project', true)::uuid = project_id
-    );
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---rollback DROP POLICY IF EXISTS project_usage_summary_policy ON "auth".project_usage_summary;
---rollback ALTER TABLE "auth".project_usage_summary DISABLE ROW LEVEL SECURITY;
+--rollback DROP POLICY IF EXISTS api_key_replacements_policy ON "auth".api_key_replacements;
+--rollback ALTER TABLE "auth".api_key_replacements DISABLE ROW LEVEL SECURITY;

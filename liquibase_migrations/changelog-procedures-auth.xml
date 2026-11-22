@@ -34,10 +34,6 @@
         CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".organizations_spend_credits FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
         CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".organizations_credits_spent FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
         CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".organizations_periodic_spent FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".organization_usage_summary FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".project_usage_summary FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".user_usage_summary FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".api_key_usage_summary FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
         CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".refresh_tokens FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
         CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".instances FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
         CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".identities FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -65,10 +61,6 @@
         DROP TRIGGER trigger_update_timestamp ON "auth".organizations_spend_credits;
         DROP TRIGGER trigger_update_timestamp ON "auth".organizations_credits_spent;
         DROP TRIGGER trigger_update_timestamp ON "auth".organizations_periodic_spent;
-        DROP TRIGGER trigger_update_timestamp ON "auth".organization_usage_summary;
-        DROP TRIGGER trigger_update_timestamp ON "auth".project_usage_summary;
-        DROP TRIGGER trigger_update_timestamp ON "auth".user_usage_summary;
-        DROP TRIGGER trigger_update_timestamp ON "auth".api_key_usage_summary;
         DROP TRIGGER trigger_update_timestamp ON "auth".refresh_tokens;
         DROP TRIGGER trigger_update_timestamp ON "auth".instances;
         DROP TRIGGER trigger_update_timestamp ON "auth".identities;
@@ -100,6 +92,7 @@
             COMMENT ON TABLE "auth".organizations_spend_credits IS 'Auth: Stores organization credit purchases.';
             COMMENT ON TABLE "auth".organizations_credits_spent IS 'Auth: Stores organization credits spend (one row per organization, maintained by request-scheduler-rs).';
             COMMENT ON TABLE "auth".organizations_periodic_spent IS 'Auth: Stores organization periodic spend per billing period (maintained by request-scheduler-rs).';
+            COMMENT ON TABLE "auth".api_key_replacements IS 'Auth: Lineage of recreated API keys (old key id to current key id), so product usage history follows the current key.';
 
      </createProcedure>
      <rollback>
@@ -114,6 +107,7 @@
             COMMENT ON TABLE "auth".organizations_spend_credits IS NULL;
             COMMENT ON TABLE "auth".organizations_credits_spent IS NULL;
             COMMENT ON TABLE "auth".organizations_periodic_spent IS NULL;
+            COMMENT ON TABLE "auth".api_key_replacements IS NULL;
 
      </rollback>
 </changeSet>
@@ -312,6 +306,42 @@
         DROP TRIGGER prevent_change_organization_project ON "auth"."identities";
         DROP TRIGGER prevent_set_project_id ON "auth"."identities";
         DROP TRIGGER prevent_organization_project_null ON "auth"."identities";
+    </rollback>
+</changeSet>
+
+<changeSet author="admin" id="solomon.public.functions:8">
+    <createProcedure dbms="postgresql">
+        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".api_key_spend_limits FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".api_key_periodic_spent FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".api_key_total_spent FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".organization_client_spend_limits FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".user_spend_limits FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".user_periodic_spent FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+        CREATE OR REPLACE TRIGGER trigger_update_timestamp BEFORE UPDATE ON "auth".user_total_spent FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+        COMMENT ON TABLE "auth".api_key_spend_limits IS 'Auth: Stores per-API-key periodic and/or total spend limits.';
+        COMMENT ON TABLE "auth".api_key_periodic_spent IS 'Auth: Stores per-API-key periodic spend (maintained by request-scheduler-rs).';
+        COMMENT ON TABLE "auth".api_key_total_spent IS 'Auth: Stores per-API-key cumulative total spend (maintained by request-scheduler-rs).';
+        COMMENT ON TABLE "auth".organization_client_spend_limits IS 'Auth: Stores shared default spend limit configuration applied individually to each client in an organization.';
+        COMMENT ON TABLE "auth".user_spend_limits IS 'Auth: Stores per-client spend limit overrides (all-null row = explicit unlimited override).';
+        COMMENT ON TABLE "auth".user_periodic_spent IS 'Auth: Stores per-client periodic spend (maintained by request-scheduler-rs).';
+        COMMENT ON TABLE "auth".user_total_spent IS 'Auth: Stores per-client cumulative total spend (maintained by request-scheduler-rs).';
+    </createProcedure>
+    <rollback>
+        DROP TRIGGER IF EXISTS trigger_update_timestamp ON "auth".api_key_spend_limits;
+        DROP TRIGGER IF EXISTS trigger_update_timestamp ON "auth".api_key_periodic_spent;
+        DROP TRIGGER IF EXISTS trigger_update_timestamp ON "auth".api_key_total_spent;
+        DROP TRIGGER IF EXISTS trigger_update_timestamp ON "auth".organization_client_spend_limits;
+        DROP TRIGGER IF EXISTS trigger_update_timestamp ON "auth".user_spend_limits;
+        DROP TRIGGER IF EXISTS trigger_update_timestamp ON "auth".user_periodic_spent;
+        DROP TRIGGER IF EXISTS trigger_update_timestamp ON "auth".user_total_spent;
+        COMMENT ON TABLE "auth".api_key_spend_limits IS NULL;
+        COMMENT ON TABLE "auth".api_key_periodic_spent IS NULL;
+        COMMENT ON TABLE "auth".api_key_total_spent IS NULL;
+        COMMENT ON TABLE "auth".organization_client_spend_limits IS NULL;
+        COMMENT ON TABLE "auth".user_spend_limits IS NULL;
+        COMMENT ON TABLE "auth".user_periodic_spent IS NULL;
+        COMMENT ON TABLE "auth".user_total_spent IS NULL;
     </rollback>
 </changeSet>
 </databaseChangeLog>

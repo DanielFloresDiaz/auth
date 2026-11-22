@@ -348,99 +348,28 @@ CREATE TABLE IF NOT EXISTS "auth".organizations_periodic_spent (
 --rollback DROP TABLE "auth".organizations_periodic_spent;
 
 --changeset solomon.auth:26 labels:auth context:auth
---comment: create organization_usage_summary table
-CREATE TABLE IF NOT EXISTS "auth".organization_usage_summary (
-    organization_id uuid PRIMARY KEY,
-    project_id uuid NOT NULL,
-    prompt_tokens bigint NOT NULL DEFAULT 0,
-    completion_tokens bigint NOT NULL DEFAULT 0,
-    cached_tokens bigint NOT NULL DEFAULT 0,
-    total_tokens integer GENERATED ALWAYS AS (prompt_tokens + completion_tokens) STORED,
-    total_price real NOT NULL DEFAULT 0,
-    total_seconds real NOT NULL DEFAULT 0,
-    updated_at timestamptz DEFAULT current_timestamp,
-    CONSTRAINT organization_usage_summary_organization_id_fkey
-        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE,
-    CONSTRAINT organization_usage_summary_project_id_fkey
-        FOREIGN KEY (project_id) REFERENCES "auth".projects(id) ON DELETE CASCADE
-);
---rollback DROP TABLE "auth".organization_usage_summary;
-
---changeset solomon.auth:27 labels:auth context:auth
---comment: create project_usage_summary table
-CREATE TABLE IF NOT EXISTS "auth".project_usage_summary (
-    project_id uuid PRIMARY KEY,
-    prompt_tokens bigint NOT NULL DEFAULT 0,
-    completion_tokens bigint NOT NULL DEFAULT 0,
-    cached_tokens bigint NOT NULL DEFAULT 0,
-    total_tokens integer GENERATED ALWAYS AS (prompt_tokens + completion_tokens) STORED,
-    total_price real NOT NULL DEFAULT 0,
-    total_seconds real NOT NULL DEFAULT 0,
-    updated_at timestamptz DEFAULT current_timestamp,
-    CONSTRAINT project_usage_summary_project_id_fkey
-        FOREIGN KEY (project_id) REFERENCES "auth".projects(id) ON DELETE CASCADE
-);
---rollback DROP TABLE "auth".project_usage_summary;
-
---changeset solomon.auth:28 labels:auth context:auth
---comment: create user_usage_summary table
-CREATE TABLE IF NOT EXISTS "auth".user_usage_summary (
-    user_id uuid PRIMARY KEY,
+--comment: create api_key_replacements table (lineage of recreated API keys, so usage history follows the current key)
+CREATE TABLE IF NOT EXISTS "auth".api_key_replacements (
+    old_api_key_id uuid PRIMARY KEY,
+    new_api_key_id uuid NOT NULL,
     organization_id uuid NOT NULL,
     project_id uuid NOT NULL,
-    prompt_tokens bigint NOT NULL DEFAULT 0,
-    completion_tokens bigint NOT NULL DEFAULT 0,
-    cached_tokens bigint NOT NULL DEFAULT 0,
-    total_tokens integer GENERATED ALWAYS AS (prompt_tokens + completion_tokens) STORED,
-    total_price real NOT NULL DEFAULT 0,
-    total_seconds real NOT NULL DEFAULT 0,
-    updated_at timestamptz DEFAULT current_timestamp,
-    CONSTRAINT user_usage_summary_user_id_fkey
-        FOREIGN KEY (user_id) REFERENCES "auth".users(id) ON DELETE CASCADE,
-    CONSTRAINT user_usage_summary_organization_id_fkey
+    replaced_at timestamptz NOT NULL DEFAULT current_timestamp,
+    CONSTRAINT api_key_replacements_organization_id_fkey
         FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE,
-    CONSTRAINT user_usage_summary_project_id_fkey
+    CONSTRAINT api_key_replacements_project_id_fkey
         FOREIGN KEY (project_id) REFERENCES "auth".projects(id) ON DELETE CASCADE
 );
---rollback DROP TABLE "auth".user_usage_summary;
-
---changeset solomon.auth:29 labels:auth context:auth
---comment: create api_key_usage_summary table
-CREATE TABLE IF NOT EXISTS "auth".api_key_usage_summary (
-    api_key_id uuid PRIMARY KEY,
-    organization_id uuid NOT NULL,
-    project_id uuid NOT NULL,
-    prompt_tokens bigint NOT NULL DEFAULT 0,
-    completion_tokens bigint NOT NULL DEFAULT 0,
-    cached_tokens bigint NOT NULL DEFAULT 0,
-    total_tokens integer GENERATED ALWAYS AS (prompt_tokens + completion_tokens) STORED,
-    total_price real NOT NULL DEFAULT 0,
-    total_seconds real NOT NULL DEFAULT 0,
-    updated_at timestamptz DEFAULT current_timestamp,
-    CONSTRAINT api_key_usage_summary_api_key_id_fkey
-        FOREIGN KEY (api_key_id) REFERENCES "auth".api_keys(id) ON DELETE CASCADE,
-    CONSTRAINT api_key_usage_summary_organization_id_fkey
-        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE,
-    CONSTRAINT api_key_usage_summary_project_id_fkey
-        FOREIGN KEY (project_id) REFERENCES "auth".projects(id) ON DELETE CASCADE
-);
---rollback DROP TABLE "auth".api_key_usage_summary;
+CREATE INDEX IF NOT EXISTS api_key_replacements_new_api_key_id_idx
+    ON "auth".api_key_replacements (new_api_key_id);
+CREATE INDEX IF NOT EXISTS api_key_replacements_organization_id_idx
+    ON "auth".api_key_replacements (organization_id);
+--rollback DROP TABLE "auth".api_key_replacements;
 
 --changeset solomon.auth:30 labels:auth context:auth
 --comment: add zero data retention (zdr) flag to organizations
 ALTER TABLE "auth".organizations ADD COLUMN IF NOT EXISTS zdr boolean NOT NULL DEFAULT false;
 --rollback ALTER TABLE "auth".organizations DROP COLUMN IF EXISTS zdr;
-
---changeset solomon.auth:31 labels:auth context:auth
---comment: add reasoning_tokens to usage summary tables
-ALTER TABLE "auth".organization_usage_summary ADD COLUMN IF NOT EXISTS reasoning_tokens bigint NOT NULL DEFAULT 0;
-ALTER TABLE "auth".project_usage_summary ADD COLUMN IF NOT EXISTS reasoning_tokens bigint NOT NULL DEFAULT 0;
-ALTER TABLE "auth".user_usage_summary ADD COLUMN IF NOT EXISTS reasoning_tokens bigint NOT NULL DEFAULT 0;
-ALTER TABLE "auth".api_key_usage_summary ADD COLUMN IF NOT EXISTS reasoning_tokens bigint NOT NULL DEFAULT 0;
---rollback ALTER TABLE "auth".organization_usage_summary DROP COLUMN IF EXISTS reasoning_tokens;
---rollback ALTER TABLE "auth".project_usage_summary DROP COLUMN IF EXISTS reasoning_tokens;
---rollback ALTER TABLE "auth".user_usage_summary DROP COLUMN IF EXISTS reasoning_tokens;
---rollback ALTER TABLE "auth".api_key_usage_summary DROP COLUMN IF EXISTS reasoning_tokens;
 
 --changeset solomon.auth:32 labels:auth context:auth
 --comment: allow project admins to enable organization client invites
@@ -521,23 +450,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS whitelist_confirmations_token_hash_idx
 --rollback DROP INDEX IF EXISTS "auth".whitelist_confirmations_project_email_idx;
 --rollback DROP TABLE IF EXISTS "auth".whitelist_confirmations;
 
---changeset solomon.auth:37 labels:auth context:auth
---comment: align usage summary project_id with parent auth rows for project-scoped RLS
-UPDATE "auth".organization_usage_summary s
-SET project_id = o.project_id
-FROM "auth".organizations o
-WHERE s.organization_id = o.id AND s.project_id IS DISTINCT FROM o.project_id;
-UPDATE "auth".user_usage_summary s
-SET project_id = u.project_id
-FROM "auth".users u
-WHERE s.user_id = u.id AND s.project_id IS DISTINCT FROM u.project_id;
-UPDATE "auth".api_key_usage_summary s
-SET project_id = k.project_id
-FROM "auth".api_keys k
-WHERE s.api_key_id = k.id AND s.project_id IS DISTINCT FROM k.project_id;
---rollback empty
-
-
 --changeset solomon.auth:38 labels:auth context:auth
 --comment: add api_key_status and status column on api_keys
 DO $$ BEGIN
@@ -603,3 +515,164 @@ UPDATE "auth".organizations_credit_auto_buyout
     SET enabled = false, updated_at = current_timestamp
     WHERE enabled = true;
 --rollback ALTER TABLE "auth".organizations_credit_auto_buyout DROP COLUMN IF EXISTS stripe_payment_method_id;
+
+--changeset solomon.auth:42 labels:auth context:auth
+--comment: per-API-key spend limits and organization-default / per-client spend limits
+DO $$ BEGIN
+CREATE TYPE "auth"."spend_limit_interval" AS ENUM (
+  'daily',
+  'weekly',
+  'monthly',
+  'quarterly',
+  'annual'
+);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE TABLE IF NOT EXISTS "auth".api_key_spend_limits (
+    api_key_id uuid PRIMARY KEY,
+    organization_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    periodic_amount real NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
+    period_interval "auth".spend_limit_interval NULL,
+    period_start timestamptz NULL,
+    total_amount real NULL CHECK (total_amount IS NULL OR total_amount >= 0),
+    created_at timestamptz DEFAULT current_timestamp,
+    updated_at timestamptz DEFAULT current_timestamp,
+    CONSTRAINT api_key_spend_limits_api_key_id_fkey
+        FOREIGN KEY (api_key_id) REFERENCES "auth".api_keys(id) ON DELETE CASCADE,
+    CONSTRAINT api_key_spend_limits_organization_id_fkey
+        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE,
+    CONSTRAINT api_key_spend_limits_project_id_fkey
+        FOREIGN KEY (project_id) REFERENCES "auth".projects(id) ON DELETE CASCADE,
+    CONSTRAINT api_key_spend_limits_periodic_tuple_check
+        CHECK (
+            (periodic_amount IS NULL AND period_interval IS NULL AND period_start IS NULL)
+            OR (periodic_amount IS NOT NULL AND period_interval IS NOT NULL AND period_start IS NOT NULL)
+        ),
+    CONSTRAINT api_key_spend_limits_has_limit_check
+        CHECK (periodic_amount IS NOT NULL OR total_amount IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS api_key_spend_limits_org_updated_idx
+    ON "auth".api_key_spend_limits (organization_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS "auth".api_key_periodic_spent (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    api_key_id uuid NOT NULL,
+    organization_id uuid NOT NULL,
+    period tstzrange NOT NULL,
+    amount_spent real NOT NULL DEFAULT 0,
+    created_at timestamptz DEFAULT current_timestamp,
+    updated_at timestamptz DEFAULT current_timestamp,
+    CONSTRAINT api_key_periodic_spent_api_key_id_fkey
+        FOREIGN KEY (api_key_id) REFERENCES "auth".api_keys(id) ON DELETE CASCADE,
+    CONSTRAINT api_key_periodic_spent_organization_id_fkey
+        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE,
+    CONSTRAINT api_key_periodic_spent_key_period_unique
+        UNIQUE (api_key_id, period)
+);
+CREATE INDEX IF NOT EXISTS api_key_periodic_spent_org_idx
+    ON "auth".api_key_periodic_spent (organization_id);
+
+CREATE TABLE IF NOT EXISTS "auth".api_key_total_spent (
+    api_key_id uuid PRIMARY KEY,
+    organization_id uuid NOT NULL,
+    amount_spent real NOT NULL DEFAULT 0,
+    created_at timestamptz DEFAULT current_timestamp,
+    updated_at timestamptz DEFAULT current_timestamp,
+    CONSTRAINT api_key_total_spent_api_key_id_fkey
+        FOREIGN KEY (api_key_id) REFERENCES "auth".api_keys(id) ON DELETE CASCADE,
+    CONSTRAINT api_key_total_spent_organization_id_fkey
+        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS api_key_total_spent_org_idx
+    ON "auth".api_key_total_spent (organization_id);
+
+CREATE TABLE IF NOT EXISTS "auth".organization_client_spend_limits (
+    organization_id uuid PRIMARY KEY,
+    project_id uuid NOT NULL,
+    periodic_amount real NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
+    period_interval "auth".spend_limit_interval NULL,
+    period_start timestamptz NULL,
+    total_amount real NULL CHECK (total_amount IS NULL OR total_amount >= 0),
+    created_at timestamptz DEFAULT current_timestamp,
+    updated_at timestamptz DEFAULT current_timestamp,
+    CONSTRAINT organization_client_spend_limits_organization_id_fkey
+        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE,
+    CONSTRAINT organization_client_spend_limits_project_id_fkey
+        FOREIGN KEY (project_id) REFERENCES "auth".projects(id) ON DELETE CASCADE,
+    CONSTRAINT organization_client_spend_limits_periodic_tuple_check
+        CHECK (
+            (periodic_amount IS NULL AND period_interval IS NULL AND period_start IS NULL)
+            OR (periodic_amount IS NOT NULL AND period_interval IS NOT NULL AND period_start IS NOT NULL)
+        ),
+    CONSTRAINT organization_client_spend_limits_has_limit_check
+        CHECK (periodic_amount IS NOT NULL OR total_amount IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS organization_client_spend_limits_org_updated_idx
+    ON "auth".organization_client_spend_limits (organization_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS "auth".user_spend_limits (
+    user_id uuid PRIMARY KEY,
+    organization_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    periodic_amount real NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
+    period_interval "auth".spend_limit_interval NULL,
+    period_start timestamptz NULL,
+    total_amount real NULL CHECK (total_amount IS NULL OR total_amount >= 0),
+    created_at timestamptz DEFAULT current_timestamp,
+    updated_at timestamptz DEFAULT current_timestamp,
+    CONSTRAINT user_spend_limits_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES "auth".users(id) ON DELETE CASCADE,
+    CONSTRAINT user_spend_limits_organization_id_fkey
+        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE,
+    CONSTRAINT user_spend_limits_project_id_fkey
+        FOREIGN KEY (project_id) REFERENCES "auth".projects(id) ON DELETE CASCADE,
+    CONSTRAINT user_spend_limits_periodic_tuple_check
+        CHECK (
+            (periodic_amount IS NULL AND period_interval IS NULL AND period_start IS NULL)
+            OR (periodic_amount IS NOT NULL AND period_interval IS NOT NULL AND period_start IS NOT NULL)
+        )
+);
+CREATE INDEX IF NOT EXISTS user_spend_limits_org_updated_idx
+    ON "auth".user_spend_limits (organization_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS "auth".user_periodic_spent (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL,
+    organization_id uuid NOT NULL,
+    period tstzrange NOT NULL,
+    amount_spent real NOT NULL DEFAULT 0,
+    created_at timestamptz DEFAULT current_timestamp,
+    updated_at timestamptz DEFAULT current_timestamp,
+    CONSTRAINT user_periodic_spent_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES "auth".users(id) ON DELETE CASCADE,
+    CONSTRAINT user_periodic_spent_organization_id_fkey
+        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE,
+    CONSTRAINT user_periodic_spent_user_period_unique
+        UNIQUE (user_id, period)
+);
+CREATE INDEX IF NOT EXISTS user_periodic_spent_org_idx
+    ON "auth".user_periodic_spent (organization_id);
+
+CREATE TABLE IF NOT EXISTS "auth".user_total_spent (
+    user_id uuid PRIMARY KEY,
+    organization_id uuid NOT NULL,
+    amount_spent real NOT NULL DEFAULT 0,
+    created_at timestamptz DEFAULT current_timestamp,
+    updated_at timestamptz DEFAULT current_timestamp,
+    CONSTRAINT user_total_spent_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES "auth".users(id) ON DELETE CASCADE,
+    CONSTRAINT user_total_spent_organization_id_fkey
+        FOREIGN KEY (organization_id) REFERENCES "auth".organizations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS user_total_spent_org_idx
+    ON "auth".user_total_spent (organization_id);
+--rollback DROP TABLE IF EXISTS "auth".user_total_spent;
+--rollback DROP TABLE IF EXISTS "auth".user_periodic_spent;
+--rollback DROP TABLE IF EXISTS "auth".user_spend_limits;
+--rollback DROP TABLE IF EXISTS "auth".organization_client_spend_limits;
+--rollback DROP TABLE IF EXISTS "auth".api_key_total_spent;
+--rollback DROP TABLE IF EXISTS "auth".api_key_periodic_spent;
+--rollback DROP TABLE IF EXISTS "auth".api_key_spend_limits;
+--rollback DROP TYPE IF EXISTS "auth"."spend_limit_interval";
