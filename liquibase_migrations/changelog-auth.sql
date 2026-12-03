@@ -122,7 +122,6 @@ CREATE TABLE IF NOT EXISTS "auth".api_keys (
 	organization_id uuid NOT NULL,
 	project_id uuid NOT NULL,
 	name text NOT NULL,
-	description text,
 	tier_model "public".tier_models NOT NULL DEFAULT 'low',
 	tier_time "public".tier_times NOT NULL DEFAULT 'low',
 	tier_usage "public".tier_usages NOT NULL DEFAULT 'low',
