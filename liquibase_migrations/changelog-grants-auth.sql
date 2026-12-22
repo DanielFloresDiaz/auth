@@ -152,3 +152,21 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".user_total_spent TO solomon_auth_
 --rollback REVOKE SELECT ON "auth".api_key_spend_limits FROM solomon_auth_user_role;
 --rollback REVOKE USAGE ON TYPE "auth"."spend_limit_interval" FROM solomon_auth_user_role;
 
+--changeset solomon.auth:grant:17 labels:auth context:auth
+--comment: payments catalogs are readable by both API roles; only the admin role publishes and activates. Versions are never updated or deleted.
+GRANT SELECT ON "auth".payments_catalog_versions TO solomon_auth_user_role;
+GRANT SELECT ON "auth".payments_catalog_active TO solomon_auth_user_role;
+GRANT SELECT, INSERT ON "auth".payments_catalog_versions TO solomon_auth_admin_role;
+GRANT USAGE ON SEQUENCE "auth".payments_catalog_versions_id_seq TO solomon_auth_admin_role;
+GRANT SELECT, INSERT, UPDATE ON "auth".payments_catalog_active TO solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE ON "auth".payments_catalog_active FROM solomon_auth_admin_role;
+--rollback REVOKE USAGE ON SEQUENCE "auth".payments_catalog_versions_id_seq FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT ON "auth".payments_catalog_versions FROM solomon_auth_admin_role;
+--rollback REVOKE SELECT ON "auth".payments_catalog_active FROM solomon_auth_user_role;
+--rollback REVOKE SELECT ON "auth".payments_catalog_versions FROM solomon_auth_user_role;
+
+--changeset solomon.auth:grant:18 labels:auth context:auth
+--comment: the Stripe webhook ledger is written by the admin role only (the webhook route has no user token)
+GRANT SELECT, INSERT, UPDATE, DELETE ON "auth".stripe_webhook_events TO solomon_auth_admin_role;
+--rollback REVOKE SELECT, INSERT, UPDATE, DELETE ON "auth".stripe_webhook_events FROM solomon_auth_admin_role;
+

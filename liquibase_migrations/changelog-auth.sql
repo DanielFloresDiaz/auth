@@ -675,3 +675,42 @@ CREATE INDEX IF NOT EXISTS user_total_spent_org_idx
 --rollback DROP TABLE IF EXISTS "auth".api_key_periodic_spent;
 --rollback DROP TABLE IF EXISTS "auth".api_key_spend_limits;
 --rollback DROP TYPE IF EXISTS "auth"."spend_limit_interval";
+
+--changeset solomon.auth:43 labels:auth context:auth
+--comment: versioned payments catalogs (immutable documents) and the active version per catalog key
+CREATE TABLE IF NOT EXISTS "auth".payments_catalog_versions (
+    id bigserial PRIMARY KEY,
+    catalog_key text NOT NULL CHECK (catalog_key <> ''),
+    version integer NOT NULL CHECK (version > 0),
+    document jsonb NOT NULL,
+    checksum text NOT NULL,
+    note text NULL,
+    created_by uuid NULL,
+    created_at timestamptz NOT NULL DEFAULT current_timestamp,
+    CONSTRAINT payments_catalog_versions_key_version_unique
+        UNIQUE (catalog_key, version)
+);
+CREATE TABLE IF NOT EXISTS "auth".payments_catalog_active (
+    catalog_key text PRIMARY KEY,
+    version_id bigint NOT NULL,
+    activated_by uuid NULL,
+    activated_at timestamptz NOT NULL DEFAULT current_timestamp,
+    CONSTRAINT payments_catalog_active_version_id_fkey
+        FOREIGN KEY (version_id) REFERENCES "auth".payments_catalog_versions(id)
+);
+--rollback DROP TABLE IF EXISTS "auth".payments_catalog_active;
+--rollback DROP TABLE IF EXISTS "auth".payments_catalog_versions;
+
+--changeset solomon.auth:44 labels:auth context:auth
+--comment: Stripe webhook event ledger, so each event is applied once across every process that receives it
+CREATE TABLE IF NOT EXISTS "auth".stripe_webhook_events (
+    event_id text PRIMARY KEY CHECK (event_id <> ''),
+    event_type text NOT NULL,
+    status text NOT NULL CHECK (status IN ('processing', 'done', 'failed')),
+    attempts integer NOT NULL DEFAULT 1 CHECK (attempts > 0),
+    error text NULL,
+    received_at timestamptz NOT NULL DEFAULT current_timestamp,
+    updated_at timestamptz NOT NULL DEFAULT current_timestamp
+);
+CREATE INDEX IF NOT EXISTS stripe_webhook_events_received_at_idx ON "auth".stripe_webhook_events (received_at);
+--rollback DROP TABLE IF EXISTS "auth".stripe_webhook_events;
