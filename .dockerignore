@@ -1,5 +1,6 @@
 # Already excluded
 /hack/
+!/hack/init_users.sql
 /vendor/
 /www/
 

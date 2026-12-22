@@ -1,4 +1,4 @@
---liquibase formatted sql
+--liquibase formatted sql logicalFilePath:changelog-grants-auth.sql
 
 --changeset solomon.auth:grant:1 labels:auth context:auth
 --comment: grant select, insert, update, delete on all api_keys in schema auth to roles

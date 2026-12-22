@@ -1,4 +1,4 @@
---liquibase formatted sql
+--liquibase formatted sql logicalFilePath:changelog-index-auth.sql
 
 --changeset solomon.auth-index:2 labels:auth context:auth
 --comment: create index on api_keys organization_id

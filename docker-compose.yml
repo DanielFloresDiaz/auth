@@ -1,20 +1,4 @@
 services:
-  auth:
-    container_name: auth
-    depends_on:
-      - postgres
-    build:
-      context: .
-      dockerfile: ./dockerfiles/Dockerfile.dev
-    ports:
-      - '9999:9999'
-      - '9100:9100'
-    environment:
-      - GOTRUE_DB_MIGRATIONS_PATH=/go/src/github.com/supabase/auth/migrations
-    restart: always
-    volumes:
-      - ./:/go/src/github.com/supabase/auth
-    command: CompileDaemon --build="make build" --directory=/go/src/github.com/supabase/auth --recursive=true -pattern="(.+\.go|.+\.env)" -exclude=auth -exclude=auth-arm64 -exclude=.env --command="/go/src/github.com/supabase/auth/auth -c=.env.docker"
   postgres:
     build:
       context: .
@@ -29,11 +13,17 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: root
       POSTGRES_DB: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  liquibase:
-    image: liquibase/liquibase:4.32
+  liquibase-bootstrap:
+    image: ghcr.io/danielfloresdiaz/liquibase-pg:5.0.4
     depends_on:
-      - auth
+      postgres:
+        condition: service_healthy
     volumes:
       - ./liquibase_migrations:/liquibase/changelog
     environment:
@@ -41,7 +31,58 @@ services:
       LIQUIBASE_COMMAND_USERNAME: postgres
       LIQUIBASE_COMMAND_PASSWORD: root
       LIQUIBASE_SEARCH_PATH: /liquibase/changelog
-    command: sh -c "sleep 40 && sh /liquibase/changelog/liquibase_migrations.sh"
+    command: sh /liquibase/changelog/liquibase_migrations.sh --context-filter=bootstrap
+    restart: "no"
+
+  auth-migrate:
+    build:
+      context: .
+      dockerfile: ./dockerfiles/Dockerfile
+    depends_on:
+      liquibase-bootstrap:
+        condition: service_completed_successfully
+    environment:
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://auth_admin:root@postgres:5432/postgres
+      GOTRUE_DB_NAMESPACE: auth
+      API_EXTERNAL_URL: http://localhost:9999
+      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_JWT_SECRET: local-dev-migrate-secret
+    command: ["auth", "migrate"]
+    restart: "no"
+
+  liquibase:
+    image: ghcr.io/danielfloresdiaz/liquibase-pg:5.0.4
+    depends_on:
+      auth-migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./liquibase_migrations:/liquibase/changelog
+    environment:
+      LIQUIBASE_COMMAND_URL: jdbc:postgresql://postgres:5432/postgres
+      LIQUIBASE_COMMAND_USERNAME: postgres
+      LIQUIBASE_COMMAND_PASSWORD: root
+      LIQUIBASE_SEARCH_PATH: /liquibase/changelog
+    command: sh /liquibase/changelog/liquibase_migrations.sh
+    restart: "no"
+
+  auth:
+    container_name: auth
+    depends_on:
+      liquibase:
+        condition: service_completed_successfully
+    build:
+      context: .
+      dockerfile: ./dockerfiles/Dockerfile.dev
+    ports:
+      - '9999:9999'
+      - '9100:9100'
+    environment:
+      - GOTRUE_DB_MIGRATIONS_PATH=/go/src/github.com/supabase/auth/migrations
+    restart: always
+    volumes:
+      - ./:/go/src/github.com/supabase/auth
+    command: CompileDaemon --build="make build" --directory=/go/src/github.com/supabase/auth --recursive=true -pattern="(.+\.go|.+\.env)" -exclude=auth -exclude=auth-arm64 -exclude=.env --command="/go/src/github.com/supabase/auth/auth -c=.env.docker"
 
 volumes:
   auth_data:

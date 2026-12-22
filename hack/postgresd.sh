@@ -10,5 +10,5 @@ docker run --name gotrue_postgresql \
 	-e POSTGRES_PASSWORD=root \
 	-e POSTGRES_DB=postgres \
 	--volume postgres_data:/var/lib/postgresql/data \
-	--volume "$(pwd)"/hack/init_postgres.sql:/docker-entrypoint-initdb.d/init.sql \
+	--volume "$(pwd)"/hack/init_users.sql:/docker-entrypoint-initdb.d/init_users.sql \
 	-d postgres:15

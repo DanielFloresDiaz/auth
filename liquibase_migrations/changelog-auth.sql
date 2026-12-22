@@ -1,4 +1,4 @@
---liquibase formatted sql
+--liquibase formatted sql logicalFilePath:changelog-auth.sql
 
 --------------------------- enums ---------------------------
 --changeset solomon.auth:2 labels:auth context:auth

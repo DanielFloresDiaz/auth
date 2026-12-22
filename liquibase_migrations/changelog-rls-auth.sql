@@ -1,4 +1,4 @@
---liquibase formatted sql
+--liquibase formatted sql logicalFilePath:changelog-rls-auth.sql
 
 --changeset solomon.auth-rls:1 labels:auth context:auth
 --comment: Enable rls and create policy for api_keys

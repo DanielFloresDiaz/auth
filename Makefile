@@ -166,18 +166,17 @@ down: ## Shutdown the development containers
 postgres-ready: ## Wait until the development postgres container accepts connections
 	@until ${DOCKER_COMPOSE} -f $(DEV_DOCKER_COMPOSE) exec -T postgres pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done
 
+dev-db: ## Start postgres and run the migration chain (init_users, Liquibase bootstrap, auth migrate, full Liquibase)
+	${DOCKER_COMPOSE} -f $(DEV_DOCKER_COMPOSE) run --build --rm liquibase
+
 docker-test: ## Run the tests using the development containers
-	${DOCKER_COMPOSE} -f $(DEV_DOCKER_COMPOSE) up -d postgres
-	$(MAKE) postgres-ready
-	$(MAKE) migrate_test
+	$(MAKE) dev-db
 	$(MAKE) test
 	${DOCKER_COMPOSE} -f $(DEV_DOCKER_COMPOSE) down -v
 
 docker-build: ## Force a full rebuild of the development containers
 	${DOCKER_COMPOSE} -f $(DEV_DOCKER_COMPOSE) build --no-cache
-	${DOCKER_COMPOSE} -f $(DEV_DOCKER_COMPOSE) up -d postgres
-	$(MAKE) postgres-ready
-	$(MAKE) migrate_dev
+	$(MAKE) dev-db
 	${DOCKER_COMPOSE} -f $(DEV_DOCKER_COMPOSE) down
 
 docker-clean: ## Remove the development containers and volumes

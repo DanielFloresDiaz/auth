@@ -88,58 +88,38 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Init Database
-        run: psql -f hack/init_postgres.sql postgresql://postgres:root@localhost:5437/postgres
-      - name: Run migrations
+      - name: Initialize login users
+        run: psql -v ON_ERROR_STOP=1 -f hack/init_users.sql postgresql://postgres:root@localhost:5437/postgres
+      - name: Set up Liquibase 5.0.4
+        uses: liquibase/setup-liquibase@v3
+        with:
+          version: '5.0.4'
+          edition: 'community'
+      - name: Install PostgreSQL JDBC driver
+        run: liquibase lpm add postgresql --global
+      - name: Run Liquibase bootstrap migrations
+        run: |
+          liquibase \
+            --search-path=liquibase_migrations \
+            --liquibase-schema-name=public \
+            update \
+            --changelog-file=changelog-master.yaml \
+            --context-filter=bootstrap \
+            --url=jdbc:postgresql://localhost:5437/postgres \
+            --username=postgres \
+            --password=root
+      - name: Run GoTrue migrations
         run: make migrate_dev
-      - name: Run liquibase migrations - public
-        uses: liquibase-github-actions/update@v4.30.0
-        with:
-          changelogFile: 'liquibase_migrations/changelog-public.sql'
-          url: 'jdbc:postgresql://postgres:5432/postgres'
-          username: 'postgres'
-          password: 'root'
-          rollbackOnError: 'true'
-      - name: Run liquibase migrations - auth
-        uses: liquibase-github-actions/update@v4.30.0
-        with:
-          changelogFile: 'liquibase_migrations/changelog-auth.sql'
-          url: 'jdbc:postgresql://postgres:5432/postgres'
-          username: 'postgres'
-          password: 'root'
-          rollbackOnError: 'true'
-      - name: Run liquibase migrations - rls-auth
-        uses: liquibase-github-actions/update@v4.30.0
-        with:
-          changelogFile: 'liquibase_migrations/changelog-rls-auth.sql'
-          url: 'jdbc:postgresql://postgres:5432/postgres'
-          username: 'postgres'
-          password: 'root'
-          rollbackOnError: 'true'
-      - name: Run liquibase migrations - index-auth
-        uses: liquibase-github-actions/update@v4.30.0
-        with:
-          changelogFile: 'liquibase_migrations/changelog-index-auth.sql'
-          url: 'jdbc:postgresql://postgres:5432/postgres'
-          username: 'postgres'
-          password: 'root'
-          rollbackOnError: 'true'
-      - name: Run liquibase migrations - grants-auth
-        uses: liquibase-github-actions/update@v4.30.0
-        with:
-          changelogFile: 'liquibase_migrations/changelog-grants-auth.sql'
-          url: 'jdbc:postgresql://postgres:5432/postgres'
-          username: 'postgres'
-          password: 'root'
-          rollbackOnError: 'true'
-      - name: Run liquibase migrations - procedures-auth
-        uses: liquibase-github-actions/update@v4.30.0
-        with:
-          changelogFile: 'liquibase_migrations/changelog-procedures-auth.xml'
-          url: 'jdbc:postgresql://postgres:5432/postgres'
-          username: 'postgres'
-          password: 'root'
-          rollbackOnError: 'true'
+      - name: Run Liquibase full migrations
+        run: |
+          liquibase \
+            --search-path=liquibase_migrations \
+            --liquibase-schema-name=public \
+            update \
+            --changelog-file=changelog-master.yaml \
+            --url=jdbc:postgresql://localhost:5437/postgres \
+            --username=postgres \
+            --password=root
       - name: Run tests
         run: make test 2>&1 | tee test-output.log
       - name: Store coverage file
@@ -195,7 +175,7 @@ jobs:
             coverage.html
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.out

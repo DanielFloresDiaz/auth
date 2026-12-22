@@ -1,3 +1,4 @@
+--liquibase formatted sql logicalFilePath:changelog-public.sql
 
 --changeset solomon.public:1 labels:public context:public
 --comment: tier_time definition
