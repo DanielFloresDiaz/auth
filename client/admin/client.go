@@ -547,6 +547,16 @@ type OAuthClientSchemaResponseTypes string
 // OAuthClientSchemaTokenEndpointAuthMethod Authentication method for the token endpoint
 type OAuthClientSchemaTokenEndpointAuthMethod string
 
+// PasskeySchema defines model for PasskeySchema.
+type PasskeySchema struct {
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
+	// FriendlyName Defaults to the authenticator's name when its AAGUID is known.
+	FriendlyName *string             `json:"friendly_name,omitempty"`
+	Id           *openapi_types.UUID `json:"id,omitempty"`
+	LastUsedAt   *time.Time          `json:"last_used_at,omitempty"`
+}
+
 // SAMLAttributeMappingSchema defines model for SAMLAttributeMappingSchema.
 type SAMLAttributeMappingSchema struct {
 	Keys *map[string]interface{} `json:"keys,omitempty"`
@@ -896,8 +906,15 @@ type PutAdminUsersUserIdFactorsFactorIdJSONBody = map[string]interface{}
 
 // PostInviteJSONBody defines parameters for PostInvite.
 type PostInviteJSONBody struct {
+	// Data Stored as the invited user's `user_metadata`.
 	Data  *map[string]interface{} `json:"data,omitempty"`
 	Email string                  `json:"email"`
+
+	// OrganizationId Organization the invited user joins. Required if `project_id` is not set.
+	OrganizationId *openapi_types.UUID `json:"organization_id,omitempty"`
+
+	// ProjectId Project the invited user joins. Required if `organization_id` is not set. Also selects the per-project email theme.
+	ProjectId *openapi_types.UUID `json:"project_id,omitempty"`
 }
 
 // PostAdminCustomProvidersJSONRequestBody defines body for PostAdminCustomProviders for application/json ContentType.
@@ -1372,9 +1389,19 @@ type ClientInterface interface {
 	// Corresponds with PUT /admin/users/{userId}/factors/{factorId} (the `PutAdminUsersUserIdFactorsFactorId` operationId).
 	PutAdminUsersUserIdFactorsFactorId(ctx context.Context, userId openapi_types.UUID, factorId openapi_types.UUID, body PutAdminUsersUserIdFactorsFactorIdJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetAdminUsersUserIdPasskeys List a user's passkeys.
+	//
+	// Corresponds with GET /admin/users/{userId}/passkeys (the `GetAdminUsersUserIdPasskeys` operationId).
+	GetAdminUsersUserIdPasskeys(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteAdminUsersUserIdPasskeysPasskeyId Delete a user's passkey.
+	//
+	// Corresponds with DELETE /admin/users/{userId}/passkeys/{passkeyId} (the `DeleteAdminUsersUserIdPasskeysPasskeyId` operationId).
+	DeleteAdminUsersUserIdPasskeysPasskeyId(ctx context.Context, userId openapi_types.UUID, passkeyId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// PostInviteWithBody Invite a user by email.
 	//
-	// Sends an invitation email which contains a link that allows the user to sign-in.
+	// Sends an invitation email which contains a link that allows the user to sign-in. Solomon fork: the invited user is bound to an organization and/or project, so at least one of `organization_id` or `project_id` is required. The email links to `/accept-invite`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1383,7 +1410,7 @@ type ClientInterface interface {
 
 	// PostInvite Invite a user by email.
 	//
-	// Sends an invitation email which contains a link that allows the user to sign-in.
+	// Sends an invitation email which contains a link that allows the user to sign-in. Solomon fork: the invited user is bound to an organization and/or project, so at least one of `organization_id` or `project_id` is required. The email links to `/accept-invite`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1971,9 +1998,39 @@ func (c *Client) PutAdminUsersUserIdFactorsFactorId(ctx context.Context, userId 
 	return c.Client.Do(req)
 }
 
+// GetAdminUsersUserIdPasskeys List a user's passkeys.
+//
+// Corresponds with GET /admin/users/{userId}/passkeys (the `GetAdminUsersUserIdPasskeys` operationId).
+func (c *Client) GetAdminUsersUserIdPasskeys(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAdminUsersUserIdPasskeysRequest(c.Server, userId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteAdminUsersUserIdPasskeysPasskeyId Delete a user's passkey.
+//
+// Corresponds with DELETE /admin/users/{userId}/passkeys/{passkeyId} (the `DeleteAdminUsersUserIdPasskeysPasskeyId` operationId).
+func (c *Client) DeleteAdminUsersUserIdPasskeysPasskeyId(ctx context.Context, userId openapi_types.UUID, passkeyId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAdminUsersUserIdPasskeysPasskeyIdRequest(c.Server, userId, passkeyId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // PostInviteWithBody Invite a user by email.
 //
-// Sends an invitation email which contains a link that allows the user to sign-in.
+// Sends an invitation email which contains a link that allows the user to sign-in. Solomon fork: the invited user is bound to an organization and/or project, so at least one of `organization_id` or `project_id` is required. The email links to `/accept-invite`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1992,7 +2049,7 @@ func (c *Client) PostInviteWithBody(ctx context.Context, contentType string, bod
 
 // PostInvite Invite a user by email.
 //
-// Sends an invitation email which contains a link that allows the user to sign-in.
+// Sends an invitation email which contains a link that allows the user to sign-in. Solomon fork: the invited user is bound to an organization and/or project, so at least one of `organization_id` or `project_id` is required. The email links to `/accept-invite`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3071,6 +3128,81 @@ func NewPutAdminUsersUserIdFactorsFactorIdRequestWithBody(server string, userId 
 	return req, nil
 }
 
+// NewGetAdminUsersUserIdPasskeysRequest constructs an http.Request for the GetAdminUsersUserIdPasskeys method
+func NewGetAdminUsersUserIdPasskeysRequest(server string, userId openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "userId", userId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/admin/users/%s/passkeys", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteAdminUsersUserIdPasskeysPasskeyIdRequest constructs an http.Request for the DeleteAdminUsersUserIdPasskeysPasskeyId method
+func NewDeleteAdminUsersUserIdPasskeysPasskeyIdRequest(server string, userId openapi_types.UUID, passkeyId openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "userId", userId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "passkeyId", passkeyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/admin/users/%s/passkeys/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewPostInviteRequest calls the generic PostInvite builder with application/json body
 func NewPostInviteRequest(server string, body PostInviteJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -3427,9 +3559,23 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /admin/users/{userId}/factors/{factorId} (the `PutAdminUsersUserIdFactorsFactorId` operationId).
 	PutAdminUsersUserIdFactorsFactorIdWithResponse(ctx context.Context, userId openapi_types.UUID, factorId openapi_types.UUID, body PutAdminUsersUserIdFactorsFactorIdJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAdminUsersUserIdFactorsFactorIdResponse, error)
 
+	// GetAdminUsersUserIdPasskeysWithResponse List a user's passkeys.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /admin/users/{userId}/passkeys (the `GetAdminUsersUserIdPasskeys` operationId).
+	GetAdminUsersUserIdPasskeysWithResponse(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetAdminUsersUserIdPasskeysResponse, error)
+
+	// DeleteAdminUsersUserIdPasskeysPasskeyIdWithResponse Delete a user's passkey.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /admin/users/{userId}/passkeys/{passkeyId} (the `DeleteAdminUsersUserIdPasskeysPasskeyId` operationId).
+	DeleteAdminUsersUserIdPasskeysPasskeyIdWithResponse(ctx context.Context, userId openapi_types.UUID, passkeyId openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteAdminUsersUserIdPasskeysPasskeyIdResponse, error)
+
 	// PostInviteWithBodyWithResponse Invite a user by email.
 	//
-	// Sends an invitation email which contains a link that allows the user to sign-in.
+	// Sends an invitation email which contains a link that allows the user to sign-in. Solomon fork: the invited user is bound to an organization and/or project, so at least one of `organization_id` or `project_id` is required. The email links to `/accept-invite`.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3438,7 +3584,7 @@ type ClientWithResponsesInterface interface {
 
 	// PostInviteWithResponse Invite a user by email.
 	//
-	// Sends an invitation email which contains a link that allows the user to sign-in.
+	// Sends an invitation email which contains a link that allows the user to sign-in. Solomon fork: the invited user is bound to an organization and/or project, so at least one of `organization_id` or `project_id` is required. The email links to `/accept-invite`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5120,11 +5266,162 @@ func (r PutAdminUsersUserIdFactorsFactorIdResponse) ContentType() string {
 	return ""
 }
 
+type GetAdminUsersUserIdPasskeysResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]PasskeySchema
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *UnauthorizedResponse
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *ForbiddenResponse
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *ErrorSchema
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAdminUsersUserIdPasskeysResponse) GetJSON200() *[]PasskeySchema {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetAdminUsersUserIdPasskeysResponse) GetJSON401() *UnauthorizedResponse {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetAdminUsersUserIdPasskeysResponse) GetJSON403() *ForbiddenResponse {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetAdminUsersUserIdPasskeysResponse) GetJSON404() *ErrorSchema {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAdminUsersUserIdPasskeysResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAdminUsersUserIdPasskeysResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAdminUsersUserIdPasskeysResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAdminUsersUserIdPasskeysResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteAdminUsersUserIdPasskeysPasskeyIdResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *UnauthorizedResponse
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *ForbiddenResponse
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *ErrorSchema
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteAdminUsersUserIdPasskeysPasskeyIdResponse) GetJSON401() *UnauthorizedResponse {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteAdminUsersUserIdPasskeysPasskeyIdResponse) GetJSON403() *ForbiddenResponse {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteAdminUsersUserIdPasskeysPasskeyIdResponse) GetJSON404() *ErrorSchema {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteAdminUsersUserIdPasskeysPasskeyIdResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteAdminUsersUserIdPasskeysPasskeyIdResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteAdminUsersUserIdPasskeysPasskeyIdResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteAdminUsersUserIdPasskeysPasskeyIdResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type PostInviteResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *UserSchema
+	JSON200 *struct {
+		AppMetadata *map[string]interface{} `json:"app_metadata,omitempty"`
+		// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+		Aud                *string    `json:"aud,omitempty"`
+		BannedUntil        *time.Time `json:"banned_until,omitempty"`
+		ConfirmationSentAt *time.Time `json:"confirmation_sent_at,omitempty"`
+		ConfirmedAt        *time.Time `json:"confirmed_at,omitempty"`
+		CreatedAt          *time.Time `json:"created_at,omitempty"`
+		DeletedAt          *time.Time `json:"deleted_at,omitempty"`
+
+		// Email User's primary contact email. In most cases you can uniquely identify a user by their email address, but not in all cases.
+		Email             *string             `json:"email,omitempty"`
+		EmailChangeSentAt *time.Time          `json:"email_change_sent_at,omitempty"`
+		EmailConfirmedAt  *time.Time          `json:"email_confirmed_at,omitempty"`
+		Factors           *[]MFAFactorSchema  `json:"factors,omitempty"`
+		Id                *openapi_types.UUID `json:"id,omitempty"`
+		Identities        *[]IdentitySchema   `json:"identities,omitempty"`
+
+		// InviteToken The invite token sent in the email, usable with `/accept-invite`.
+		InviteToken  *string              `json:"invite_token,omitempty"`
+		IsAnonymous  *bool                `json:"is_anonymous,omitempty"`
+		LastSignInAt *time.Time           `json:"last_sign_in_at,omitempty"`
+		NewEmail     *openapi_types.Email `json:"new_email,omitempty"`
+		NewPhone     *string              `json:"new_phone,omitempty"`
+
+		// Phone User's primary contact phone number. In most cases you can uniquely identify a user by their phone number, but not in all cases.
+		Phone                  *string                 `json:"phone,omitempty"`
+		PhoneChangeSentAt      *time.Time              `json:"phone_change_sent_at,omitempty"`
+		PhoneConfirmedAt       *time.Time              `json:"phone_confirmed_at,omitempty"`
+		ReauthenticationSentAt *time.Time              `json:"reauthentication_sent_at,omitempty"`
+		RecoverySentAt         *time.Time              `json:"recovery_sent_at,omitempty"`
+		Role                   *string                 `json:"role,omitempty"`
+		UpdatedAt              *time.Time              `json:"updated_at,omitempty"`
+		UserMetadata           *map[string]interface{} `json:"user_metadata,omitempty"`
+	}
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *BadRequestResponse
 	// JSON422 the response for an HTTP 422 `application/json` response
@@ -5132,7 +5429,41 @@ type PostInviteResponse struct {
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r PostInviteResponse) GetJSON200() *UserSchema {
+func (r PostInviteResponse) GetJSON200() *struct {
+	AppMetadata *map[string]interface{} `json:"app_metadata,omitempty"`
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	Aud                *string    `json:"aud,omitempty"`
+	BannedUntil        *time.Time `json:"banned_until,omitempty"`
+	ConfirmationSentAt *time.Time `json:"confirmation_sent_at,omitempty"`
+	ConfirmedAt        *time.Time `json:"confirmed_at,omitempty"`
+	CreatedAt          *time.Time `json:"created_at,omitempty"`
+	DeletedAt          *time.Time `json:"deleted_at,omitempty"`
+
+	// Email User's primary contact email. In most cases you can uniquely identify a user by their email address, but not in all cases.
+	Email             *string             `json:"email,omitempty"`
+	EmailChangeSentAt *time.Time          `json:"email_change_sent_at,omitempty"`
+	EmailConfirmedAt  *time.Time          `json:"email_confirmed_at,omitempty"`
+	Factors           *[]MFAFactorSchema  `json:"factors,omitempty"`
+	Id                *openapi_types.UUID `json:"id,omitempty"`
+	Identities        *[]IdentitySchema   `json:"identities,omitempty"`
+
+	// InviteToken The invite token sent in the email, usable with `/accept-invite`.
+	InviteToken  *string              `json:"invite_token,omitempty"`
+	IsAnonymous  *bool                `json:"is_anonymous,omitempty"`
+	LastSignInAt *time.Time           `json:"last_sign_in_at,omitempty"`
+	NewEmail     *openapi_types.Email `json:"new_email,omitempty"`
+	NewPhone     *string              `json:"new_phone,omitempty"`
+
+	// Phone User's primary contact phone number. In most cases you can uniquely identify a user by their phone number, but not in all cases.
+	Phone                  *string                 `json:"phone,omitempty"`
+	PhoneChangeSentAt      *time.Time              `json:"phone_change_sent_at,omitempty"`
+	PhoneConfirmedAt       *time.Time              `json:"phone_confirmed_at,omitempty"`
+	ReauthenticationSentAt *time.Time              `json:"reauthentication_sent_at,omitempty"`
+	RecoverySentAt         *time.Time              `json:"recovery_sent_at,omitempty"`
+	Role                   *string                 `json:"role,omitempty"`
+	UpdatedAt              *time.Time              `json:"updated_at,omitempty"`
+	UserMetadata           *map[string]interface{} `json:"user_metadata,omitempty"`
+} {
 	return r.JSON200
 }
 
@@ -5651,9 +5982,35 @@ func (c *ClientWithResponses) PutAdminUsersUserIdFactorsFactorIdWithResponse(ctx
 	return ParsePutAdminUsersUserIdFactorsFactorIdResponse(rsp)
 }
 
+// GetAdminUsersUserIdPasskeysWithResponse List a user's passkeys.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /admin/users/{userId}/passkeys (the `GetAdminUsersUserIdPasskeys` operationId).
+func (c *ClientWithResponses) GetAdminUsersUserIdPasskeysWithResponse(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetAdminUsersUserIdPasskeysResponse, error) {
+	rsp, err := c.GetAdminUsersUserIdPasskeys(ctx, userId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAdminUsersUserIdPasskeysResponse(rsp)
+}
+
+// DeleteAdminUsersUserIdPasskeysPasskeyIdWithResponse Delete a user's passkey.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /admin/users/{userId}/passkeys/{passkeyId} (the `DeleteAdminUsersUserIdPasskeysPasskeyId` operationId).
+func (c *ClientWithResponses) DeleteAdminUsersUserIdPasskeysPasskeyIdWithResponse(ctx context.Context, userId openapi_types.UUID, passkeyId openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteAdminUsersUserIdPasskeysPasskeyIdResponse, error) {
+	rsp, err := c.DeleteAdminUsersUserIdPasskeysPasskeyId(ctx, userId, passkeyId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteAdminUsersUserIdPasskeysPasskeyIdResponse(rsp)
+}
+
 // PostInviteWithBodyWithResponse Invite a user by email.
 //
-// Sends an invitation email which contains a link that allows the user to sign-in.
+// Sends an invitation email which contains a link that allows the user to sign-in. Solomon fork: the invited user is bound to an organization and/or project, so at least one of `organization_id` or `project_id` is required. The email links to `/accept-invite`.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5668,7 +6025,7 @@ func (c *ClientWithResponses) PostInviteWithBodyWithResponse(ctx context.Context
 
 // PostInviteWithResponse Invite a user by email.
 //
-// Sends an invitation email which contains a link that allows the user to sign-in.
+// Sends an invitation email which contains a link that allows the user to sign-in. Solomon fork: the invited user is bound to an organization and/or project, so at least one of `organization_id` or `project_id` is required. The email links to `/accept-invite`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -6924,6 +7281,96 @@ func ParsePutAdminUsersUserIdFactorsFactorIdResponse(rsp *http.Response) (*PutAd
 	return response, nil
 }
 
+// ParseGetAdminUsersUserIdPasskeysResponse parses an HTTP response from a GetAdminUsersUserIdPasskeysWithResponse call
+func ParseGetAdminUsersUserIdPasskeysResponse(rsp *http.Response) (*GetAdminUsersUserIdPasskeysResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAdminUsersUserIdPasskeysResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []PasskeySchema
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest UnauthorizedResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ForbiddenResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ErrorSchema
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteAdminUsersUserIdPasskeysPasskeyIdResponse parses an HTTP response from a DeleteAdminUsersUserIdPasskeysPasskeyIdWithResponse call
+func ParseDeleteAdminUsersUserIdPasskeysPasskeyIdResponse(rsp *http.Response) (*DeleteAdminUsersUserIdPasskeysPasskeyIdResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteAdminUsersUserIdPasskeysPasskeyIdResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest UnauthorizedResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ForbiddenResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ErrorSchema
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParsePostInviteResponse parses an HTTP response from a PostInviteWithResponse call
 func ParsePostInviteResponse(rsp *http.Response) (*PostInviteResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -6939,7 +7386,41 @@ func ParsePostInviteResponse(rsp *http.Response) (*PostInviteResponse, error) {
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest UserSchema
+		var dest struct {
+			AppMetadata *map[string]interface{} `json:"app_metadata,omitempty"`
+			// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+			Aud                *string    `json:"aud,omitempty"`
+			BannedUntil        *time.Time `json:"banned_until,omitempty"`
+			ConfirmationSentAt *time.Time `json:"confirmation_sent_at,omitempty"`
+			ConfirmedAt        *time.Time `json:"confirmed_at,omitempty"`
+			CreatedAt          *time.Time `json:"created_at,omitempty"`
+			DeletedAt          *time.Time `json:"deleted_at,omitempty"`
+
+			// Email User's primary contact email. In most cases you can uniquely identify a user by their email address, but not in all cases.
+			Email             *string             `json:"email,omitempty"`
+			EmailChangeSentAt *time.Time          `json:"email_change_sent_at,omitempty"`
+			EmailConfirmedAt  *time.Time          `json:"email_confirmed_at,omitempty"`
+			Factors           *[]MFAFactorSchema  `json:"factors,omitempty"`
+			Id                *openapi_types.UUID `json:"id,omitempty"`
+			Identities        *[]IdentitySchema   `json:"identities,omitempty"`
+
+			// InviteToken The invite token sent in the email, usable with `/accept-invite`.
+			InviteToken  *string              `json:"invite_token,omitempty"`
+			IsAnonymous  *bool                `json:"is_anonymous,omitempty"`
+			LastSignInAt *time.Time           `json:"last_sign_in_at,omitempty"`
+			NewEmail     *openapi_types.Email `json:"new_email,omitempty"`
+			NewPhone     *string              `json:"new_phone,omitempty"`
+
+			// Phone User's primary contact phone number. In most cases you can uniquely identify a user by their phone number, but not in all cases.
+			Phone                  *string                 `json:"phone,omitempty"`
+			PhoneChangeSentAt      *time.Time              `json:"phone_change_sent_at,omitempty"`
+			PhoneConfirmedAt       *time.Time              `json:"phone_confirmed_at,omitempty"`
+			ReauthenticationSentAt *time.Time              `json:"reauthentication_sent_at,omitempty"`
+			RecoverySentAt         *time.Time              `json:"recovery_sent_at,omitempty"`
+			Role                   *string                 `json:"role,omitempty"`
+			UpdatedAt              *time.Time              `json:"updated_at,omitempty"`
+			UserMetadata           *map[string]interface{} `json:"user_metadata,omitempty"`
+		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

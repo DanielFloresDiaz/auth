@@ -58,6 +58,8 @@ tags:
     description: Administration APIs requiring elevated access.
   - name: general
     description: General APIs.
+  - name: scim
+    description: SCIM 2.0 provisioning APIs. Requires `GOTRUE_EXPERIMENTAL_SCIM_ENABLED=true`. (Experimental.)
 paths:
   /token:
     post:
@@ -1470,6 +1472,227 @@ paths:
                   value:
                     error_code: mfa_recovery_codes_enroll_not_enabled
 
+  /passkeys/authentication/options:
+    post:
+      summary: Start a passkey sign-in.
+      description: >
+        Returns WebAuthn options for a discoverable-credential (username-less) sign-in. Pass `options` to
+        `navigator.credentials.get()`. All `/passkeys` routes return 404 `passkey_disabled` unless
+        `GOTRUE_PASSKEY_ENABLED=true`.
+      tags:
+        - auth
+      responses:
+        200:
+          description: Challenge and request options.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challenge_id:
+                    type: string
+                    format: uuid
+                  options:
+                    $ref: "#/components/schemas/CredentialRequestOptions"
+                  expires_at:
+                    type: integer
+                    description: Unix timestamp after which the challenge is rejected.
+        429:
+          $ref: "#/components/responses/RateLimitResponse"
+
+  /passkeys/authentication/verify:
+    post:
+      summary: Finish a passkey sign-in.
+      description: Verifies the WebAuthn assertion and issues a session.
+      tags:
+        - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - challenge_id
+                - credential
+              properties:
+                challenge_id:
+                  type: string
+                  format: uuid
+                credential:
+                  type: object
+                  description: The `PublicKeyCredential` returned by `navigator.credentials.get()`, JSON-encoded.
+      responses:
+        200:
+          description: Signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessTokenResponseSchema"
+        400:
+          $ref: "#/components/responses/BadRequestResponse"
+        403:
+          $ref: "#/components/responses/ForbiddenResponse"
+
+  /passkeys/registration/options:
+    post:
+      summary: Start registering a passkey.
+      description: >
+        Returns WebAuthn options for adding a passkey to the signed-in account. Pass `options` to
+        `navigator.credentials.create()`. Not available to SSO users. Users with MFA must be at AAL2.
+      tags:
+        - user
+      security:
+        - APIKeyAuth: []
+          UserAuth: []
+      responses:
+        200:
+          description: Challenge and creation options.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challenge_id:
+                    type: string
+                    format: uuid
+                  options:
+                    $ref: "#/components/schemas/CredentialCreationOptions"
+                  expires_at:
+                    type: integer
+                    description: Unix timestamp after which the challenge is rejected.
+        401:
+          $ref: "#/components/responses/UnauthorizedResponse"
+        422:
+          description: SSO user, or the user already has `GOTRUE_PASSKEY_MAX_PASSKEYS_PER_USER` passkeys (`too_many_passkeys`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+
+  /passkeys/registration/verify:
+    post:
+      summary: Finish registering a passkey.
+      tags:
+        - user
+      security:
+        - APIKeyAuth: []
+          UserAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - challenge_id
+                - credential
+              properties:
+                challenge_id:
+                  type: string
+                  format: uuid
+                credential:
+                  type: object
+                  description: The `PublicKeyCredential` returned by `navigator.credentials.create()`, JSON-encoded.
+      responses:
+        200:
+          description: The new passkey.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeySchema"
+        400:
+          $ref: "#/components/responses/BadRequestResponse"
+        401:
+          $ref: "#/components/responses/UnauthorizedResponse"
+        422:
+          description: SSO user, passkey limit reached, or the credential is already registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+
+  /passkeys:
+    get:
+      summary: List the signed-in user's passkeys.
+      tags:
+        - user
+      security:
+        - APIKeyAuth: []
+          UserAuth: []
+      responses:
+        200:
+          description: The user's passkeys.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PasskeySchema"
+        401:
+          $ref: "#/components/responses/UnauthorizedResponse"
+
+  /passkeys/{passkeyId}:
+    parameters:
+      - name: passkeyId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      summary: Rename a passkey.
+      tags:
+        - user
+      security:
+        - APIKeyAuth: []
+          UserAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - friendly_name
+              properties:
+                friendly_name:
+                  type: string
+                  maxLength: 120
+      responses:
+        200:
+          description: The updated passkey.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeySchema"
+        400:
+          $ref: "#/components/responses/BadRequestResponse"
+        401:
+          $ref: "#/components/responses/UnauthorizedResponse"
+        404:
+          description: The user has no such passkey.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+    delete:
+      summary: Delete a passkey.
+      description: Users with MFA must be at AAL2.
+      tags:
+        - user
+      security:
+        - APIKeyAuth: []
+          UserAuth: []
+      responses:
+        204:
+          description: Passkey deleted.
+        401:
+          $ref: "#/components/responses/UnauthorizedResponse"
+        404:
+          description: The user has no such passkey.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+
   /callback:
     get:
       summary: Redirects OAuth flow errors to the frontend app.
@@ -1636,10 +1859,13 @@ paths:
       summary: Invite a user by email.
       description: >
         Sends an invitation email which contains a link that allows the user to sign-in.
+        Solomon fork: the invited user is bound to an organization and/or project, so at least one of
+        `organization_id` or `project_id` is required. The email links to `/accept-invite`.
       tags:
         - admin
       security:
         - APIKeyAuth: []
+          AdminAuth: []
       requestBody:
         content:
           application/json:
@@ -1652,13 +1878,28 @@ paths:
                   type: string
                 data:
                   type: object
+                  description: Stored as the invited user's `user_metadata`.
+                organization_id:
+                  type: string
+                  format: uuid
+                  description: Organization the invited user joins. Required if `project_id` is not set.
+                project_id:
+                  type: string
+                  format: uuid
+                  description: Project the invited user joins. Required if `organization_id` is not set. Also selects the per-project email theme.
       responses:
         200:
           description: An invitation has been sent to the user.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/UserSchema"
+                allOf:
+                  - $ref: "#/components/schemas/UserSchema"
+                  - type: object
+                    properties:
+                      invite_token:
+                        type: string
+                        description: The invite token sent in the email, usable with `/accept-invite`.
         400:
           $ref: "#/components/responses/BadRequestResponse"
         422:
@@ -1667,6 +1908,139 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorSchema"
+
+  /accept-invite:
+    get:
+      summary: Accept an invitation by choosing an OAuth provider.
+      description: >
+        Solomon fork. The invite email links here. With one enabled OAuth provider this redirects straight to
+        `/authorize` for it. With several it renders an HTML page (themed per project) listing them. The invite
+        expires after `GOTRUE_MAILER_OTP_EXP`.
+      tags:
+        - auth
+      parameters:
+        - name: invite_token
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: redirect_to
+          in: query
+          schema:
+            type: string
+            format: uri
+          description: Where to send the user after sign-in. Must match the redirect allow-list.
+      responses:
+        200:
+          description: Provider picker page.
+          content:
+            text/html:
+              schema:
+                type: string
+        302:
+          description: Redirect to `/authorize` for the only enabled provider.
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        400:
+          $ref: "#/components/responses/BadRequestResponse"
+        403:
+          description: The invited user is banned or the invite has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+        404:
+          description: No invite matches the token (`invite_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+
+  /whitelist:
+    post:
+      summary: Request access to a project.
+      description: >
+        Solomon fork. Public access-request form. Emails a confirmation link to `/whitelist/confirm`; the request is
+        stored only once that link is opened. Always answers with the same acknowledgement, whether or not an open
+        request already exists, so it does not reveal who has asked for access. Rate limited like `/signup` and
+        protected by CAPTCHA when enabled.
+      tags:
+        - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - project_id
+                - email
+              properties:
+                project_id:
+                  type: string
+                  format: uuid
+                email:
+                  type: string
+                  format: email
+                answers:
+                  type: object
+                  description: Free-form answers to the request form. At most 16 KiB once JSON-encoded.
+                gotrue_meta_security:
+                  $ref: "#/components/schemas/GoTrueSecurity"
+      responses:
+        200:
+          description: Acknowledgement. A confirmation email was sent unless one was sent recently or a request is already open.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Check your email to confirm this access request.
+        400:
+          $ref: "#/components/responses/BadRequestResponse"
+        404:
+          description: The project does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+        429:
+          $ref: "#/components/responses/RateLimitResponse"
+
+  /whitelist/confirm:
+    get:
+      summary: Confirm an access request.
+      description: >
+        Solomon fork. Opened from the confirmation email. Creates a pending whitelist request (or reopens a rejected
+        one) for project admins to review, then renders an HTML confirmation page themed per project. Links expire
+        after `GOTRUE_MAILER_OTP_EXP`.
+      tags:
+        - auth
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        200:
+          description: Confirmation page.
+          content:
+            text/html:
+              schema:
+                type: string
+        400:
+          description: The link is invalid or has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+        429:
+          $ref: "#/components/responses/RateLimitResponse"
 
   /admin/generate_link:
     post:
@@ -2075,6 +2449,76 @@ paths:
           $ref: "#/components/responses/ForbiddenResponse"
         404:
           description: There is no such user and/or factor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+
+  /admin/users/{userId}/passkeys:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List a user's passkeys.
+      tags:
+        - admin
+      security:
+        - APIKeyAuth: []
+          AdminAuth: []
+      responses:
+        200:
+          description: User's passkeys.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PasskeySchema"
+        401:
+          $ref: "#/components/responses/UnauthorizedResponse"
+        403:
+          $ref: "#/components/responses/ForbiddenResponse"
+        404:
+          description: There is no such user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorSchema"
+
+  /admin/users/{userId}/passkeys/{passkeyId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: passkeyId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      summary: Delete a user's passkey.
+      tags:
+        - admin
+      security:
+        - APIKeyAuth: []
+          AdminAuth: []
+      responses:
+        204:
+          description: Passkey deleted.
+        401:
+          $ref: "#/components/responses/UnauthorizedResponse"
+        403:
+          $ref: "#/components/responses/ForbiddenResponse"
+        404:
+          description: There is no such user and/or passkey.
           content:
             application/json:
               schema:
@@ -3188,6 +3632,36 @@ paths:
         401:
           $ref: "#/components/responses/UnauthorizedResponse"
 
+  /oauth/userinfo:
+    get:
+      summary: OIDC UserInfo endpoint
+      description: >
+        Returns claims about the user who owns the access token, filtered by the scopes granted to the OAuth session:
+        `sub` always; `email`, `email_verified` with `email`; `name`, `picture`, `preferred_username`, `updated_at`,
+        `user_metadata` with `profile`; `phone`, `phone_verified` with `phone`. A token not issued through the OAuth server only gets
+        `sub`. Only available when OAuth server is enabled (set `GOTRUE_OAUTH_SERVER_ENABLED=true`).
+      tags:
+        - oauth-server
+      security:
+        - APIKeyAuth: []
+          UserAuth: []
+      responses:
+        200:
+          description: User claims.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - sub
+                properties:
+                  sub:
+                    type: string
+                    format: uuid
+                additionalProperties: true
+        401:
+          $ref: "#/components/responses/UnauthorizedResponse"
+
   /oauth/authorize:
     get:
       summary: OAuth 2.1 Authorization endpoint
@@ -3399,6 +3873,101 @@ paths:
         504:
           description: >
             Service is not healthy: request timed out. Retriable with exponential backoff.
+
+  /.well-known/jwks.json:
+    get:
+      summary: JSON Web Key Set.
+      description: >
+        Public keys for verifying access tokens signed with asymmetric keys. Symmetric (HS256) keys are never
+        listed. Cached for 10 minutes.
+      tags:
+        - general
+      responses:
+        200:
+          description: The key set.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      description: A JWK (RFC 7517).
+
+  /.well-known/openid-configuration:
+    get:
+      summary: OpenID Connect discovery document.
+      tags:
+        - general
+      responses:
+        200:
+          description: Discovery metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenIDConfigurationSchema"
+
+  /.well-known/oauth-authorization-server:
+    get:
+      summary: OAuth 2.0 Authorization Server Metadata (RFC 8414).
+      description: >
+        Same document as `/.well-known/openid-configuration`. Only available when OAuth server is enabled
+        (set `GOTRUE_OAUTH_SERVER_ENABLED=true`).
+      tags:
+        - oauth-server
+      responses:
+        200:
+          description: Authorization server metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenIDConfigurationSchema"
+
+  /scim/v2/ServiceProviderConfig:
+    get:
+      summary: SCIM 2.0 service provider configuration.
+      description: >
+        _Experimental._ All `/scim/v2` routes return 404 unless `GOTRUE_EXPERIMENTAL_SCIM_ENABLED=true`. Unknown
+        `/scim/v2` paths return a SCIM 404 error.
+      tags:
+        - scim
+      responses:
+        200:
+          description: Service provider configuration (RFC 7643 section 5).
+          content:
+            application/scim+json:
+              schema:
+                type: object
+
+  /scim/v2/ResourceTypes:
+    get:
+      summary: SCIM 2.0 resource types.
+      description: _Experimental._ Currently an empty list. A `filter` query parameter is rejected with 403.
+      tags:
+        - scim
+      responses:
+        200:
+          description: A SCIM ListResponse.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/ScimListResponseSchema"
+
+  /scim/v2/Schemas:
+    get:
+      summary: SCIM 2.0 schemas.
+      description: _Experimental._ Currently an empty list. A `filter` query parameter is rejected with 403.
+      tags:
+        - scim
+      responses:
+        200:
+          description: A SCIM ListResponse.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/ScimListResponseSchema"
 
   /settings:
     get:
@@ -3881,6 +4450,100 @@ components:
                       $ref: "#/components/schemas/CredentialRequestOptions"
           discriminator:
             propertyName: type
+
+    PasskeySchema:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        friendly_name:
+          type: string
+          description: Defaults to the authenticator's name when its AAGUID is known.
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+
+    OpenIDConfigurationSchema:
+      type: object
+      description: OIDC Discovery / RFC 8414 metadata.
+      properties:
+        issuer:
+          type: string
+        authorization_endpoint:
+          type: string
+          format: uri
+        token_endpoint:
+          type: string
+          format: uri
+        jwks_uri:
+          type: string
+          format: uri
+        userinfo_endpoint:
+          type: string
+          format: uri
+        registration_endpoint:
+          type: string
+          format: uri
+        scopes_supported:
+          type: array
+          items:
+            type: string
+        response_types_supported:
+          type: array
+          items:
+            type: string
+        response_modes_supported:
+          type: array
+          items:
+            type: string
+        grant_types_supported:
+          type: array
+          items:
+            type: string
+        subject_types_supported:
+          type: array
+          items:
+            type: string
+        id_token_signing_alg_values_supported:
+          type: array
+          items:
+            type: string
+        token_endpoint_auth_methods_supported:
+          type: array
+          items:
+            type: string
+        claims_supported:
+          type: array
+          items:
+            type: string
+        code_challenge_methods_supported:
+          type: array
+          items:
+            type: string
+
+    ScimListResponseSchema:
+      type: object
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+          example:
+            - urn:ietf:params:scim:api:messages:2.0:ListResponse
+        totalResults:
+          type: integer
+        startIndex:
+          type: integer
+        itemsPerPage:
+          type: integer
+        Resources:
+          type: array
+          items:
+            type: object
 
     CredentialRequestOptions:
       type: object
