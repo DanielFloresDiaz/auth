@@ -157,6 +157,17 @@ func RequestTracing() func(http.Handler) http.Handler {
 
 			next.ServeHTTP(&writer, r)
 
+			// chi fills in the route pattern during routing, so label after next returns
+			labeler, _ := otelhttp.LabelerFromContext(r.Context())
+			labeler.Add(addMetricAttributes(r)...)
+
+			// otelhttp derives http.route from r.Pattern and lets it override
+			// the labeler's value. chi sets r.Pattern only on the request it
+			// was given, so for routes in subrouters behind middleware that
+			// copies the request, this request keeps a partial pattern such
+			// as "/*". Set it to the full chi route pattern instead.
+			r.Pattern = getChiRoutePattern(r)
+
 			if originalUserAgent != "" {
 				r.Header.Set("X-Gotrue-Original-User-Agent", originalUserAgent)
 				r.Header.Set("User-Agent", "stripped")
@@ -166,7 +177,8 @@ func RequestTracing() func(http.Handler) http.Handler {
 		otelHandler := otelhttp.NewHandler(
 			http.HandlerFunc(fn),
 			"api",
-			otelhttp.WithMetricAttributesFn(addMetricAttributes),
+			// keep spans named "api": newer otelhttp names them by method and route instead of the operation
+			otelhttp.WithSpanNameFormatter(func(op string, _ *http.Request) string { return op }),
 		)
 
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

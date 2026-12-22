@@ -55,6 +55,7 @@ func (a *API) triggerBeforeUserCreatedExternal(
 	db *storage.Connection,
 	userData *provider.UserProvidedData,
 	providerType string,
+	emailOptional bool,
 	organizationID uuid.UUID,
 	projectID uuid.UUID,
 ) error {
@@ -93,6 +94,11 @@ func (a *API) triggerBeforeUserCreatedExternal(
 	}
 
 	if decision.Decision != models.CreateAccount {
+		return nil
+	}
+	if rejectUnverifiedEmailInUse(config, decision, emailOptional) {
+		// no user will be created: createAccountFromExternalIdentity
+		// refuses this login with email_exists
 		return nil
 	}
 	if config.DisableSignup {

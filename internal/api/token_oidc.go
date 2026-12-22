@@ -339,7 +339,7 @@ func (a *API) IdTokenGrant(ctx context.Context, w http.ResponseWriter, r *http.R
 	grantParams.FillGrantParams(r)
 
 	if !params.LinkIdentity {
-		if err := a.triggerBeforeUserCreatedExternal(r, db, userData, providerType, params.OrganizationID, params.ProjectID); err != nil {
+		if err := a.triggerBeforeUserCreatedExternal(r, db, userData, providerType, emailOptional, params.OrganizationID, params.ProjectID); err != nil {
 			return err
 		}
 	}

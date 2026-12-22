@@ -156,7 +156,7 @@ func (a *API) web3GrantSolana(ctx context.Context, w http.ResponseWriter, r *htt
 	var grantParams models.GrantParams
 	grantParams.FillGrantParams(r)
 
-	if err := a.triggerBeforeUserCreatedExternal(r, db, &userData, providerType, params.OrganizationID, params.ProjectID); err != nil {
+	if err := a.triggerBeforeUserCreatedExternal(r, db, &userData, providerType, true, params.OrganizationID, params.ProjectID); err != nil {
 		return err
 	}
 
@@ -302,7 +302,7 @@ func (a *API) web3GrantEthereum(ctx context.Context, w http.ResponseWriter, r *h
 	var grantParams models.GrantParams
 	grantParams.FillGrantParams(r)
 
-	if err := a.triggerBeforeUserCreatedExternal(r, db, &userData, providerType, params.OrganizationID, params.ProjectID); err != nil {
+	if err := a.triggerBeforeUserCreatedExternal(r, db, &userData, providerType, true, params.OrganizationID, params.ProjectID); err != nil {
 		return err
 	}
 

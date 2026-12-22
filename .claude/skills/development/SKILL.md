@@ -60,6 +60,14 @@ The Go version is pinned in `go.mod` and must match the Dockerfiles. `make check
 - PRs touching migrations run `.github/workflows/db-diff.yaml` (gated by `vars.RUN_DB_DIFF == 'true'`, running as `liquibase_ro` via GKE Job). CD (`.github/workflows/deploy.yaml`) runs migrations before each blue/green deploy (`deploy-dev` -> `deploy-prod`, started by hand per version).
 - **Migrations must be backward compatible (expand/contract).** They run while the old color still serves traffic, and a rollback sends traffic back to the old code on the new schema. Ship a destructive change (drop/rename a column or table, tighten a constraint) as a separate later release, once no running color needs the old shape.
 
+## Merging upstream releases
+
+- Fetch the release by commit: `git fetch --no-tags upstream <sha>`. The Makefile takes `VERSION` from `git describe`, so importing upstream's `v2.x` tags would change this fork's version.
+- Upstream tracks its own `CLAUDE.md`. Ours is git-ignored, so `git merge` overwrites it silently. Back it up first, then `git rm --cached CLAUDE.md` and restore it.
+- Leave out upstream's governance files (`AGENTS.md`, `AI_POLICY.md`, `SECURITY.md`, `DEVELOPMENT.md`, `.github/PULL_REQUEST_TEMPLATE.md`). They describe Supabase's own process. `CONTRIBUTING.md` here is the setup guide.
+- Code that compiles can still skip tenant scoping. After a merge, check new user, identity, and flow-state queries for `organization_id`/`project_id`, and pass the tenant in new upstream tests (`InitializeTestDatabase`).
+- `requireAuthentication` rejects OAuth client tokens. The configured handoff client is exempt only on `POST /logout` and the two `/oauth/authorizations` routes (`requireAuthenticationAllowHandoffClient`). Keep that exemption when upstream changes those routes.
+
 ## Deployment (blue/green)
 
 - `deploy.yaml`: migrations → `scripts/k8s/bluegreen.sh` prepare → deploy idle color → smoke (`/health` on every pod) → switch `auth-service-<env>` → verify (switches back on failure) → `apply-shared` (Ingress) → retire the old color after `BG_RETIRE_AFTER_MINUTES`. It only runs when started for one version and target (`make deploy VERSION=v<version> TARGET=dev|prod|both`, the Deploy workflow, or a `Deploy:` line in the release tag). Prod stops after the smoke test; `make deploy-switch VERSION=v<version>` (ops `switch`) runs the switch onward. `bluegreen-ops.yaml` runs status, switch, rollback, or retire by hand.

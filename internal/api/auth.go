@@ -16,8 +16,57 @@ import (
 	"github.com/supabase/auth/internal/storage"
 )
 
-// requireAuthentication checks incoming requests for tokens presented using the Authorization header
+// requireAuthentication checks incoming requests for tokens presented using the Authorization header.
+// Access tokens issued to OAuth clients are not accepted; see requireAuthenticationAllowOAuthClient.
 func (a *API) requireAuthentication(w http.ResponseWriter, r *http.Request) (context.Context, error) {
+	ctx, err := a.authenticateBearerToken(r)
+	if err != nil {
+		return ctx, err
+	}
+
+	if session := getSession(ctx); session != nil && session.IsOAuthClientSession() {
+		return ctx, oauthClientTokenNotAllowedError()
+	}
+
+	return ctx, nil
+}
+
+// requireAuthenticationAllowOAuthClient is like requireAuthentication but also accepts access tokens
+// issued to OAuth clients. Only use it for endpoints intended for OAuth clients (e.g. /oauth/userinfo).
+func (a *API) requireAuthenticationAllowOAuthClient(w http.ResponseWriter, r *http.Request) (context.Context, error) {
+	return a.authenticateBearerToken(r)
+}
+
+// requireAuthenticationAllowHandoffClient is like requireAuthentication but also accepts access tokens
+// issued to the configured frontend handoff client (OAuthServer.HandoffClientID). The product frontends
+// use that client to move a session to a sibling origin, so those sessions must be able to sign out and
+// hand off again. Every other OAuth client is still rejected.
+func (a *API) requireAuthenticationAllowHandoffClient(w http.ResponseWriter, r *http.Request) (context.Context, error) {
+	ctx, err := a.authenticateBearerToken(r)
+	if err != nil {
+		return ctx, err
+	}
+
+	if session := getSession(ctx); session != nil && session.IsOAuthClientSession() && !a.isHandoffClientSession(session) {
+		return ctx, oauthClientTokenNotAllowedError()
+	}
+
+	return ctx, nil
+}
+
+// isHandoffClientSession reports whether the session was issued to the configured handoff client.
+// A missing or malformed client ID matches nothing.
+func (a *API) isHandoffClientSession(session *models.Session) bool {
+	handoffClientID, err := uuid.FromString(strings.TrimSpace(a.config.OAuthServer.HandoffClientID))
+	if err != nil || handoffClientID == uuid.Nil {
+		return false
+	}
+	return session.IsOAuthClientSession() && *session.OAuthClientID == handoffClientID
+}
+
+// authenticateBearerToken verifies the bearer token, loads the user and session it
+// references and rejects banned users. It applies no OAuth client policy.
+func (a *API) authenticateBearerToken(r *http.Request) (context.Context, error) {
 	token, err := a.extractBearerToken(r)
 	if err != nil {
 		return nil, err
@@ -33,12 +82,21 @@ func (a *API) requireAuthentication(w http.ResponseWriter, r *http.Request) (con
 		return ctx, err
 	}
 
+	// Tokens that name an OAuth client must reference a session.
+	if claims := getClaims(ctx); claims.ClientID != "" && getSession(ctx) == nil {
+		return ctx, apierrors.NewForbiddenError(apierrors.ErrorCodeBadJWT, "invalid JWT: OAuth client tokens must reference a session")
+	}
+
 	// Reject banned users who still hold an access token issued before the ban
 	if user := getUser(ctx); user != nil && user.IsBanned() {
 		return ctx, apierrors.NewForbiddenError(apierrors.ErrorCodeUserBanned, "User is banned")
 	}
 
 	return ctx, nil
+}
+
+func oauthClientTokenNotAllowedError() *HTTPError {
+	return apierrors.NewForbiddenError(apierrors.ErrorCodeNoAuthorization, "OAuth client access tokens are not allowed to access this endpoint")
 }
 
 func (a *API) requireNotAnonymous(w http.ResponseWriter, r *http.Request) (context.Context, error) {

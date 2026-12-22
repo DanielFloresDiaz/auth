@@ -18,6 +18,24 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for CustomOAuthProviderSchemaClientAuthMethod.
+const (
+	CustomOAuthProviderSchemaClientAuthMethodClientSecret  CustomOAuthProviderSchemaClientAuthMethod = "client_secret"
+	CustomOAuthProviderSchemaClientAuthMethodPrivateKeyJwt CustomOAuthProviderSchemaClientAuthMethod = "private_key_jwt"
+)
+
+// Valid indicates whether the value is a known member of the CustomOAuthProviderSchemaClientAuthMethod enum.
+func (e CustomOAuthProviderSchemaClientAuthMethod) Valid() bool {
+	switch e {
+	case CustomOAuthProviderSchemaClientAuthMethodClientSecret:
+		return true
+	case CustomOAuthProviderSchemaClientAuthMethodPrivateKeyJwt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CustomOAuthProviderSchemaProviderType.
 const (
 	CustomOAuthProviderSchemaProviderTypeOauth2 CustomOAuthProviderSchemaProviderType = "oauth2"
@@ -165,6 +183,24 @@ func (e GetAdminCustomProvidersParamsType) Valid() bool {
 	}
 }
 
+// Defines values for PostAdminCustomProvidersJSONBodyClientAuthMethod.
+const (
+	PostAdminCustomProvidersJSONBodyClientAuthMethodClientSecret  PostAdminCustomProvidersJSONBodyClientAuthMethod = "client_secret"
+	PostAdminCustomProvidersJSONBodyClientAuthMethodPrivateKeyJwt PostAdminCustomProvidersJSONBodyClientAuthMethod = "private_key_jwt"
+)
+
+// Valid indicates whether the value is a known member of the PostAdminCustomProvidersJSONBodyClientAuthMethod enum.
+func (e PostAdminCustomProvidersJSONBodyClientAuthMethod) Valid() bool {
+	switch e {
+	case PostAdminCustomProvidersJSONBodyClientAuthMethodClientSecret:
+		return true
+	case PostAdminCustomProvidersJSONBodyClientAuthMethodPrivateKeyJwt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PostAdminCustomProvidersJSONBodyProviderType.
 const (
 	PostAdminCustomProvidersJSONBodyProviderTypeOauth2 PostAdminCustomProvidersJSONBodyProviderType = "oauth2"
@@ -177,6 +213,24 @@ func (e PostAdminCustomProvidersJSONBodyProviderType) Valid() bool {
 	case PostAdminCustomProvidersJSONBodyProviderTypeOauth2:
 		return true
 	case PostAdminCustomProvidersJSONBodyProviderTypeOidc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod.
+const (
+	PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethodClientSecret  PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod = "client_secret"
+	PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethodPrivateKeyJwt PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod = "private_key_jwt"
+)
+
+// Valid indicates whether the value is a known member of the PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod enum.
+func (e PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod) Valid() bool {
+	switch e {
+	case PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethodClientSecret:
+		return true
+	case PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethodPrivateKeyJwt:
 		return true
 	default:
 		return false
@@ -354,6 +408,12 @@ type CustomOAuthProviderSchema struct {
 	// AuthorizationUrl OAuth 2.0 authorization endpoint (required for OAuth2 providers)
 	AuthorizationUrl *string `json:"authorization_url,omitempty"`
 
+	// ClientAssertionAudience Override for the aud claim of client assertions. Omitted when not set.
+	ClientAssertionAudience *string `json:"client_assertion_audience,omitempty"`
+
+	// ClientAuthMethod How the server authenticates to the provider's token endpoint. The client secret itself is never returned.
+	ClientAuthMethod *CustomOAuthProviderSchemaClientAuthMethod `json:"client_auth_method,omitempty"`
+
 	// ClientId OAuth client ID
 	ClientId  string     `json:"client_id"`
 	CreatedAt *time.Time `json:"created_at,omitempty"`
@@ -414,6 +474,9 @@ type CustomOAuthProviderSchema struct {
 	// UserinfoUrl OAuth 2.0 userinfo endpoint (required for OAuth2 providers)
 	UserinfoUrl *string `json:"userinfo_url,omitempty"`
 }
+
+// CustomOAuthProviderSchemaClientAuthMethod How the server authenticates to the provider's token endpoint. The client secret itself is never returned.
+type CustomOAuthProviderSchemaClientAuthMethod string
 
 // CustomOAuthProviderSchemaProviderType Type of OAuth provider
 type CustomOAuthProviderSchemaProviderType string
@@ -567,9 +630,12 @@ type SSOProviderSchema struct {
 	Id   *openapi_types.UUID `json:"id,omitempty"`
 	Saml *struct {
 		AttributeMapping *SAMLAttributeMappingSchema `json:"attribute_mapping,omitempty"`
-		EntityId         *string                     `json:"entity_id,omitempty"`
-		MetadataUrl      *string                     `json:"metadata_url,omitempty"`
-		MetadataXml      *string                     `json:"metadata_xml,omitempty"`
+
+		// DedicatedScope When `true`, this provider's SAML ACS URL and entity ID are scoped to its own provider ID instead of the ones shared by all SAML providers in this project. The same signing key is still used. This cannot be changed once the provider is created.
+		DedicatedScope *bool   `json:"dedicated_scope,omitempty"`
+		EntityId       *string `json:"entity_id,omitempty"`
+		MetadataUrl    *string `json:"metadata_url,omitempty"`
+		MetadataXml    *string `json:"metadata_xml,omitempty"`
 	} `json:"saml,omitempty"`
 	SsoDomains *[]struct {
 		Domain *string `json:"domain,omitempty"`
@@ -654,11 +720,17 @@ type PostAdminCustomProvidersJSONBody struct {
 	// Example: https://provider.com/oauth/authorize
 	AuthorizationUrl *string `json:"authorization_url,omitempty"`
 
+	// ClientAssertionAudience Overrides the aud claim of client assertions, which defaults to the provider's issuer. Only allowed with client_auth_method 'private_key_jwt'.
+	ClientAssertionAudience *string `json:"client_assertion_audience,omitempty"`
+
+	// ClientAuthMethod How the server authenticates to the provider's token endpoint. 'private_key_jwt' sends a signed client assertion (RFC 7523) instead of a client secret. It is currently only available for OIDC providers, and only when client assertions are enabled on the server; otherwise the request is rejected with 400.
+	ClientAuthMethod *PostAdminCustomProvidersJSONBodyClientAuthMethod `json:"client_auth_method,omitempty"`
+
 	// ClientId OAuth client ID from the provider
 	ClientId string `json:"client_id"`
 
-	// ClientSecret OAuth client secret (will be encrypted at rest)
-	ClientSecret string `json:"client_secret"`
+	// ClientSecret OAuth client secret (will be encrypted at rest). Required when client_auth_method is 'client_secret', and must not be set when it is 'private_key_jwt'.
+	ClientSecret *string `json:"client_secret,omitempty"`
 
 	// CustomClaimsAllowlist Raw IdP claim keys to copy verbatim into the user's custom_claims (e.g. groups, org_id). For OIDC providers these are read from the ID token claims (falling back to the userinfo response when no ID token is returned); for OAuth2 providers they are read from the userinfo response. Empty preserves no non-standard claims.
 	//
@@ -717,6 +789,9 @@ type PostAdminCustomProvidersJSONBody struct {
 	UserinfoUrl *string `json:"userinfo_url,omitempty"`
 }
 
+// PostAdminCustomProvidersJSONBodyClientAuthMethod defines parameters for PostAdminCustomProviders.
+type PostAdminCustomProvidersJSONBodyClientAuthMethod string
+
 // PostAdminCustomProvidersJSONBodyProviderType defines parameters for PostAdminCustomProviders.
 type PostAdminCustomProvidersJSONBodyProviderType string
 
@@ -734,10 +809,16 @@ type PutAdminCustomProvidersIdentifierJSONBody struct {
 	// AuthorizationUrl OAuth 2.0 authorization endpoint (for OAuth2 providers)
 	AuthorizationUrl *string `json:"authorization_url,omitempty"`
 
+	// ClientAssertionAudience Overrides the aud claim of client assertions. An empty string clears the override. Only allowed for 'private_key_jwt' providers.
+	ClientAssertionAudience *string `json:"client_assertion_audience,omitempty"`
+
+	// ClientAuthMethod How the server authenticates to the provider's token endpoint. Switching to 'private_key_jwt' clears the stored client secret, and switching to 'client_secret' clears client_assertion_audience. 'private_key_jwt' is currently only available for OIDC providers, and only when client assertions are enabled on the server.
+	ClientAuthMethod *PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod `json:"client_auth_method,omitempty"`
+
 	// ClientId OAuth client ID
 	ClientId *string `json:"client_id,omitempty"`
 
-	// ClientSecret OAuth client secret (only provide if changing, will be encrypted)
+	// ClientSecret OAuth client secret (only provide if changing, will be encrypted). Required when switching client_auth_method to 'client_secret', and must not be set for 'private_key_jwt' providers.
 	ClientSecret *string `json:"client_secret,omitempty"`
 
 	// CustomClaimsAllowlist Raw IdP claim keys to copy verbatim into the user's custom_claims (e.g. groups, org_id). For OIDC providers these are read from the ID token claims (falling back to the userinfo response when no ID token is returned); for OAuth2 providers they are read from the userinfo response. Empty preserves no non-standard claims.
@@ -776,6 +857,9 @@ type PutAdminCustomProvidersIdentifierJSONBody struct {
 	// UserinfoUrl OAuth 2.0 userinfo endpoint (for OAuth2 providers)
 	UserinfoUrl *string `json:"userinfo_url,omitempty"`
 }
+
+// PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod defines parameters for PutAdminCustomProvidersIdentifier.
+type PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod string
 
 // PostAdminGenerateLinkJSONBody defines parameters for PostAdminGenerateLink.
 type PostAdminGenerateLinkJSONBody struct {
@@ -877,11 +961,14 @@ type PutAdminOauthClientsClientIdJSONBodyTokenEndpointAuthMethod string
 
 // PostAdminSsoProvidersJSONBody defines parameters for PostAdminSsoProviders.
 type PostAdminSsoProvidersJSONBody struct {
-	AttributeMapping *SAMLAttributeMappingSchema       `json:"attribute_mapping,omitempty"`
-	Domains          *[]string                         `json:"domains,omitempty"`
-	MetadataUrl      *string                           `json:"metadata_url,omitempty"`
-	MetadataXml      *string                           `json:"metadata_xml,omitempty"`
-	Type             PostAdminSsoProvidersJSONBodyType `json:"type"`
+	AttributeMapping *SAMLAttributeMappingSchema `json:"attribute_mapping,omitempty"`
+
+	// DedicatedScope When `true`, this provider's SAML ACS URL and entity ID are scoped to its own provider ID instead of the ones shared by all SAML providers in this project. The same signing key is still used. This cannot be changed once the provider is created.
+	DedicatedScope *bool                             `json:"dedicated_scope,omitempty"`
+	Domains        *[]string                         `json:"domains,omitempty"`
+	MetadataUrl    *string                           `json:"metadata_url,omitempty"`
+	MetadataXml    *string                           `json:"metadata_xml,omitempty"`
+	Type           PostAdminSsoProvidersJSONBodyType `json:"type"`
 }
 
 // PostAdminSsoProvidersJSONBodyType defines parameters for PostAdminSsoProviders.
@@ -899,6 +986,12 @@ type PutAdminSsoProvidersSsoProviderIdJSONBody struct {
 type GetAdminUsersParams struct {
 	Page    *int `form:"page,omitempty" json:"page,omitempty"`
 	PerPage *int `form:"per_page,omitempty" json:"per_page,omitempty"`
+}
+
+// DeleteAdminUsersUserIdJSONBody defines parameters for DeleteAdminUsersUserId.
+type DeleteAdminUsersUserIdJSONBody struct {
+	// ShouldSoftDelete Soft delete the user instead of permanently deleting their account.
+	ShouldSoftDelete *bool `json:"should_soft_delete,omitempty"`
 }
 
 // PutAdminUsersUserIdFactorsFactorIdJSONBody defines parameters for PutAdminUsersUserIdFactorsFactorId.
@@ -937,6 +1030,9 @@ type PostAdminSsoProvidersJSONRequestBody PostAdminSsoProvidersJSONBody
 
 // PutAdminSsoProvidersSsoProviderIdJSONRequestBody defines body for PutAdminSsoProvidersSsoProviderId for application/json ContentType.
 type PutAdminSsoProvidersSsoProviderIdJSONRequestBody PutAdminSsoProvidersSsoProviderIdJSONBody
+
+// DeleteAdminUsersUserIdJSONRequestBody defines body for DeleteAdminUsersUserId for application/json ContentType.
+type DeleteAdminUsersUserIdJSONRequestBody DeleteAdminUsersUserIdJSONBody
 
 // PutAdminUsersUserIdJSONRequestBody defines body for PutAdminUsersUserId for application/json ContentType.
 type PutAdminUsersUserIdJSONRequestBody = UserSchema
@@ -1320,7 +1416,7 @@ type ClientInterface interface {
 
 	// PutAdminSsoProvidersSsoProviderIdWithBody Update details about a SSO provider.
 	//
-	// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values.
+	// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values. `dedicated_scope` cannot be changed once the provider is created, and this request fails if it is included.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1329,7 +1425,7 @@ type ClientInterface interface {
 
 	// PutAdminSsoProvidersSsoProviderId Update details about a SSO provider.
 	//
-	// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values.
+	// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values. `dedicated_scope` cannot be changed once the provider is created, and this request fails if it is included.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1341,10 +1437,19 @@ type ClientInterface interface {
 	// Corresponds with GET /admin/users (the `GetAdminUsers` operationId).
 	GetAdminUsers(ctx context.Context, params *GetAdminUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DeleteAdminUsersUserId Delete a user.
+	// DeleteAdminUsersUserIdWithBody Delete a user.
+	//
+	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with DELETE /admin/users/{userId} (the `DeleteAdminUsersUserId` operationId).
-	DeleteAdminUsersUserId(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DeleteAdminUsersUserIdWithBody(ctx context.Context, userId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteAdminUsersUserId Delete a user.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with DELETE /admin/users/{userId} (the `DeleteAdminUsersUserId` operationId).
+	DeleteAdminUsersUserId(ctx context.Context, userId openapi_types.UUID, body DeleteAdminUsersUserIdJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetAdminUsersUserId Fetch user account data for a user.
 	//
@@ -1371,6 +1476,8 @@ type ClientInterface interface {
 	GetAdminUsersUserIdFactors(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteAdminUsersUserIdFactorsFactorId Remove a user's MFA factor.
+	//
+	// Removes the factor and downgrades the sessions that reached AAL2 with it. Recovery codes can never be the user's only second factor, so when this was the user's last verified second factor their recovery codes are removed with it.
 	//
 	// Corresponds with DELETE /admin/users/{userId}/factors/{factorId} (the `DeleteAdminUsersUserIdFactorsFactorId` operationId).
 	DeleteAdminUsersUserIdFactorsFactorId(ctx context.Context, userId openapi_types.UUID, factorId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1819,7 +1926,7 @@ func (c *Client) GetAdminSsoProvidersSsoProviderId(ctx context.Context, ssoProvi
 
 // PutAdminSsoProvidersSsoProviderIdWithBody Update details about a SSO provider.
 //
-// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values.
+// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values. `dedicated_scope` cannot be changed once the provider is created, and this request fails if it is included.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1838,7 +1945,7 @@ func (c *Client) PutAdminSsoProvidersSsoProviderIdWithBody(ctx context.Context, 
 
 // PutAdminSsoProvidersSsoProviderId Update details about a SSO provider.
 //
-// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values.
+// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values. `dedicated_scope` cannot be changed once the provider is created, and this request fails if it is included.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1870,11 +1977,30 @@ func (c *Client) GetAdminUsers(ctx context.Context, params *GetAdminUsersParams,
 	return c.Client.Do(req)
 }
 
-// DeleteAdminUsersUserId Delete a user.
+// DeleteAdminUsersUserIdWithBody Delete a user.
+//
+// Takes any type of body and a specified content type.
 //
 // Corresponds with DELETE /admin/users/{userId} (the `DeleteAdminUsersUserId` operationId).
-func (c *Client) DeleteAdminUsersUserId(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDeleteAdminUsersUserIdRequest(c.Server, userId)
+func (c *Client) DeleteAdminUsersUserIdWithBody(ctx context.Context, userId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAdminUsersUserIdRequestWithBody(c.Server, userId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteAdminUsersUserId Delete a user.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with DELETE /admin/users/{userId} (the `DeleteAdminUsersUserId` operationId).
+func (c *Client) DeleteAdminUsersUserId(ctx context.Context, userId openapi_types.UUID, body DeleteAdminUsersUserIdJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAdminUsersUserIdRequest(c.Server, userId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1950,6 +2076,8 @@ func (c *Client) GetAdminUsersUserIdFactors(ctx context.Context, userId openapi_
 }
 
 // DeleteAdminUsersUserIdFactorsFactorId Remove a user's MFA factor.
+//
+// Removes the factor and downgrades the sessions that reached AAL2 with it. Recovery codes can never be the user's only second factor, so when this was the user's last verified second factor their recovery codes are removed with it.
 //
 // Corresponds with DELETE /admin/users/{userId}/factors/{factorId} (the `DeleteAdminUsersUserIdFactorsFactorId` operationId).
 func (c *Client) DeleteAdminUsersUserIdFactorsFactorId(ctx context.Context, userId openapi_types.UUID, factorId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2884,8 +3012,19 @@ func NewGetAdminUsersRequest(server string, params *GetAdminUsersParams) (*http.
 	return req, nil
 }
 
-// NewDeleteAdminUsersUserIdRequest constructs an http.Request for the DeleteAdminUsersUserId method
-func NewDeleteAdminUsersUserIdRequest(server string, userId openapi_types.UUID) (*http.Request, error) {
+// NewDeleteAdminUsersUserIdRequest calls the generic DeleteAdminUsersUserId builder with application/json body
+func NewDeleteAdminUsersUserIdRequest(server string, userId openapi_types.UUID, body DeleteAdminUsersUserIdJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDeleteAdminUsersUserIdRequestWithBody(server, userId, "application/json", bodyReader)
+}
+
+// NewDeleteAdminUsersUserIdRequestWithBody constructs an http.Request for the DeleteAdminUsersUserId method, with any body, and a specified content type
+func NewDeleteAdminUsersUserIdRequestWithBody(server string, userId openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2910,10 +3049,12 @@ func NewDeleteAdminUsersUserIdRequest(server string, userId openapi_types.UUID) 
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -3480,7 +3621,7 @@ type ClientWithResponsesInterface interface {
 
 	// PutAdminSsoProvidersSsoProviderIdWithBodyWithResponse Update details about a SSO provider.
 	//
-	// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values.
+	// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values. `dedicated_scope` cannot be changed once the provider is created, and this request fails if it is included.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3489,7 +3630,7 @@ type ClientWithResponsesInterface interface {
 
 	// PutAdminSsoProvidersSsoProviderIdWithResponse Update details about a SSO provider.
 	//
-	// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values.
+	// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values. `dedicated_scope` cannot be changed once the provider is created, and this request fails if it is included.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3503,12 +3644,19 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /admin/users (the `GetAdminUsers` operationId).
 	GetAdminUsersWithResponse(ctx context.Context, params *GetAdminUsersParams, reqEditors ...RequestEditorFn) (*GetAdminUsersResponse, error)
 
-	// DeleteAdminUsersUserIdWithResponse Delete a user.
+	// DeleteAdminUsersUserIdWithBodyWithResponse Delete a user.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /admin/users/{userId} (the `DeleteAdminUsersUserId` operationId).
-	DeleteAdminUsersUserIdWithResponse(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteAdminUsersUserIdResponse, error)
+	DeleteAdminUsersUserIdWithBodyWithResponse(ctx context.Context, userId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DeleteAdminUsersUserIdResponse, error)
+
+	// DeleteAdminUsersUserIdWithResponse Delete a user.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /admin/users/{userId} (the `DeleteAdminUsersUserId` operationId).
+	DeleteAdminUsersUserIdWithResponse(ctx context.Context, userId openapi_types.UUID, body DeleteAdminUsersUserIdJSONRequestBody, reqEditors ...RequestEditorFn) (*DeleteAdminUsersUserIdResponse, error)
 
 	// GetAdminUsersUserIdWithResponse Fetch user account data for a user.
 	//
@@ -3539,6 +3687,8 @@ type ClientWithResponsesInterface interface {
 	GetAdminUsersUserIdFactorsWithResponse(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetAdminUsersUserIdFactorsResponse, error)
 
 	// DeleteAdminUsersUserIdFactorsFactorIdWithResponse Remove a user's MFA factor.
+	//
+	// Removes the factor and downgrades the sessions that reached AAL2 with it. Recovery codes can never be the user's only second factor, so when this was the user's last verified second factor their recovery codes are removed with it.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -4898,7 +5048,7 @@ type DeleteAdminUsersUserIdResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *UserSchema
+	JSON200 *map[string]interface{}
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *UnauthorizedResponse
 	// JSON403 the response for an HTTP 403 `application/json` response
@@ -4908,7 +5058,7 @@ type DeleteAdminUsersUserIdResponse struct {
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r DeleteAdminUsersUserIdResponse) GetJSON200() *UserSchema {
+func (r DeleteAdminUsersUserIdResponse) GetJSON200() *map[string]interface{} {
 	return r.JSON200
 }
 
@@ -5837,7 +5987,7 @@ func (c *ClientWithResponses) GetAdminSsoProvidersSsoProviderIdWithResponse(ctx 
 
 // PutAdminSsoProvidersSsoProviderIdWithBodyWithResponse Update details about a SSO provider.
 //
-// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values.
+// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values. `dedicated_scope` cannot be changed once the provider is created, and this request fails if it is included.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5852,7 +6002,7 @@ func (c *ClientWithResponses) PutAdminSsoProvidersSsoProviderIdWithBodyWithRespo
 
 // PutAdminSsoProvidersSsoProviderIdWithResponse Update details about a SSO provider.
 //
-// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values.
+// You can only update only one of `metadata_url` or `metadata_xml` at once. The SAML Metadata represented by these updates must advertize the same Identity Provider EntityID. Do not include the `domains` or `attribute_mapping` property to keep the existing database values. `dedicated_scope` cannot be changed once the provider is created, and this request fails if it is included.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5878,13 +6028,26 @@ func (c *ClientWithResponses) GetAdminUsersWithResponse(ctx context.Context, par
 	return ParseGetAdminUsersResponse(rsp)
 }
 
-// DeleteAdminUsersUserIdWithResponse Delete a user.
+// DeleteAdminUsersUserIdWithBodyWithResponse Delete a user.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /admin/users/{userId} (the `DeleteAdminUsersUserId` operationId).
-func (c *ClientWithResponses) DeleteAdminUsersUserIdWithResponse(ctx context.Context, userId openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteAdminUsersUserIdResponse, error) {
-	rsp, err := c.DeleteAdminUsersUserId(ctx, userId, reqEditors...)
+func (c *ClientWithResponses) DeleteAdminUsersUserIdWithBodyWithResponse(ctx context.Context, userId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DeleteAdminUsersUserIdResponse, error) {
+	rsp, err := c.DeleteAdminUsersUserIdWithBody(ctx, userId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteAdminUsersUserIdResponse(rsp)
+}
+
+// DeleteAdminUsersUserIdWithResponse Delete a user.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /admin/users/{userId} (the `DeleteAdminUsersUserId` operationId).
+func (c *ClientWithResponses) DeleteAdminUsersUserIdWithResponse(ctx context.Context, userId openapi_types.UUID, body DeleteAdminUsersUserIdJSONRequestBody, reqEditors ...RequestEditorFn) (*DeleteAdminUsersUserIdResponse, error) {
+	rsp, err := c.DeleteAdminUsersUserId(ctx, userId, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5944,6 +6107,8 @@ func (c *ClientWithResponses) GetAdminUsersUserIdFactorsWithResponse(ctx context
 }
 
 // DeleteAdminUsersUserIdFactorsFactorIdWithResponse Remove a user's MFA factor.
+//
+// Removes the factor and downgrades the sessions that reached AAL2 with it. Recovery codes can never be the user's only second factor, so when this was the user's last verified second factor their recovery codes are removed with it.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -7014,7 +7179,7 @@ func ParseDeleteAdminUsersUserIdResponse(rsp *http.Response) (*DeleteAdminUsersU
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest UserSchema
+		var dest map[string]interface{}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
