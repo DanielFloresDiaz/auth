@@ -35,7 +35,7 @@ func adminCmd() *cobra.Command {
 }
 
 var adminCreateUserCmd = cobra.Command{
-	Use: "createuser",
+	Use: "createuser <email> <password> <organization_id> <project_id> [role]",
 	Run: func(cmd *cobra.Command, args []string) {
 		if len(args) < 4 {
 			logrus.Fatal("Not enough arguments to createuser command. Expected at least email, password, organization_id and project_id values")
@@ -47,7 +47,7 @@ var adminCreateUserCmd = cobra.Command{
 }
 
 var adminDeleteUserCmd = cobra.Command{
-	Use: "deleteuser",
+	Use: "deleteuser <email or user_id> <organization_id>",
 	Run: func(cmd *cobra.Command, args []string) {
 		if len(args) < 2 {
 			logrus.Fatal("Not enough arguments to deleteuser command. Expected at least ID or email and organization_id values")
@@ -69,7 +69,7 @@ func adminCreateUser(config *conf.GlobalConfiguration, args []string) {
 	organization_id := uuid.Must(uuid.FromString(args[2]))
 	project_id := uuid.Must(uuid.FromString(args[3]))
 
-	if user, err := models.IsDuplicatedEmail(db, args[0], aud, nil, config.Experimental.ProviderLinkingDomains, organization_id, project_id); user != nil {
+	if user, err := models.IsDuplicatedEmail(db, args[0], aud, nil, config.Experimental.ProviderLinkingDomains, uuid.Nil, project_id); user != nil {
 		logrus.Fatalf("Error creating new user: user already exists")
 	} else if err != nil {
 		logrus.Fatalf("Error checking user email: %+v", err)
@@ -86,8 +86,8 @@ func adminCreateUser(config *conf.GlobalConfiguration, args []string) {
 			return terr
 		}
 
-		if len(args) > 2 {
-			if terr = user.SetRole(tx, args[2]); terr != nil {
+		if len(args) > 4 {
+			if terr = user.SetRole(tx, args[4]); terr != nil {
 				return terr
 			}
 		} else if isAdmin {
@@ -117,14 +117,20 @@ func adminDeleteUser(config *conf.GlobalConfiguration, args []string) {
 	}
 	defer db.Close()
 
-	id := uuid.Must(uuid.FromString(args[2]))
-	user, err := models.FindUserByEmailAndAudience(db, args[0], getAudience(config), id, uuid.Nil)
+	organizationID, err := uuid.FromString(args[1])
 	if err != nil {
-		userID := uuid.Must(uuid.FromString(args[0]))
-		user, err = models.FindUserByID(db, userID)
-		if err != nil {
-			logrus.Fatalf("Error finding user (%s): %+v", userID, err)
+		logrus.Fatalf("organization_id must be a UUID: %+v", err)
+	}
+	user, err := models.FindUserByEmailAndAudience(db, args[0], getAudience(config), organizationID, uuid.Nil)
+	if models.IsNotFoundError(err) {
+		userID, perr := uuid.FromString(args[0])
+		if perr != nil {
+			logrus.Fatalf("Error finding user (%s): %+v", args[0], err)
 		}
+		user, err = models.FindUserByID(db, userID)
+	}
+	if err != nil {
+		logrus.Fatalf("Error finding user (%s): %+v", args[0], err)
 	}
 
 	if err = db.Destroy(user); err != nil {
