@@ -186,6 +186,7 @@ func NewAPIWithVersion(globalConfig *conf.GlobalConfiguration, db *storage.Conne
 			},
 		),
 	)
+	r.UseBypass(sbff.TrustedHeaderMiddleware(globalConfig))
 	r.UseBypass(logger)
 	r.UseBypass(xffmw.Handler)
 	r.UseBypass(limitRequestBody(1 << 20)) // 1MB

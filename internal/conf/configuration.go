@@ -497,7 +497,13 @@ type GlobalConfiguration struct {
 	SMTP          SMTPConfiguration
 	AuditLog      AuditLogConfiguration `split_words:"true"`
 
-	RateLimitHeader                     string  `split_words:"true"`
+	RateLimitHeader string `split_words:"true"`
+	// RateLimitHeaderPosition is the position of the client IP in RateLimitHeader,
+	// counted from the right (1 is the last value). Proxies append to
+	// X-Forwarded-For, so only the values they wrote can be trusted. 0 uses the
+	// first value, which is safe only behind a proxy that overwrites the header.
+	RateLimitHeaderPosition uint `split_words:"true" default:"0"`
+
 	RateLimitEmailSent                  Rate    `split_words:"true" default:"30"`
 	RateLimitSmsSent                    Rate    `split_words:"true" default:"30"`
 	RateLimitVerify                     float64 `split_words:"true" default:"30"`
