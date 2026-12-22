@@ -42,14 +42,19 @@ func (a *API) Invite(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	if params.OrganizationID == uuid.Nil && params.ProjectID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "project_id or organization_id must be provided")
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
 	}
 
 	aud := a.requestAud(ctx, r)
-	user, err := models.FindUserByEmailAndAudience(db, params.Email, aud, params.OrganizationID, params.ProjectID)
+	user, err := models.FindUserByEmailAndAudience(db, params.Email, aud, uuid.Nil, params.ProjectID)
 	if err != nil && !models.IsNotFoundError(err) {
 		return apierrors.NewInternalServerError("Database error finding user").WithInternalError(err)
+	}
+	// An invite without an organization still reaches an unconfirmed user who
+	// already has one. That is how seeded project admins are invited.
+	if user != nil && inOtherOrganization(user, params.OrganizationID) {
+		return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeEmailExists, DuplicateEmailMsg)
 	}
 
 	isCreate := user == nil

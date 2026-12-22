@@ -91,8 +91,8 @@ func (a *API) Resend(w http.ResponseWriter, r *http.Request) error {
 	var user *models.User
 	var err error
 	aud := a.requestAud(ctx, r)
-	if params.OrganizationID == uuid.Nil && params.ProjectID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Organization ID or Project ID is required")
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
 	}
 
 	if params.Email != "" {

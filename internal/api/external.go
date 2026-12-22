@@ -83,33 +83,27 @@ func (a *API) GetExternalProviderRedirectURL(w http.ResponseWriter, r *http.Requ
 	organizationID, orgErr := uuid.FromString(query.Get("organization_id"))
 	if orgErr == nil {
 		query.Del("organization_id")
-	} else {
-		organizationID = uuid.Nil
 	}
 	projectID, projectErr := uuid.FromString(query.Get("project_id"))
 	if projectErr == nil {
 		query.Del("project_id")
+	}
+	// An invite link and a signed-in user who links an identity already have a
+	// tenant, so the query parameters are optional and never override it.
+	// Every other flow must name a tenant.
+	tenantUser := linkingTargetUser
+	if tenantUser == nil {
+		tenantUser = invitedUser
+	}
+	if tenantUser != nil {
+		organizationID, projectID = tenantUser.OrganizationID.UUID, tenantUser.ProjectID
 	} else {
-		projectID = uuid.Nil
-	}
-	// Implicit invite acceptance does not send tenant query params. The
-	// invited user already belongs to a project, and flow_state.project_id
-	// is a foreign key, so copy the tenant from that row.
-	if invitedUser != nil {
-		if projectID == uuid.Nil {
-			projectID = invitedUser.ProjectID
-			projectErr = nil
+		if orgErr != nil && projectErr != nil {
+			return "", apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Invalid organization_id or project_id")
 		}
-		if organizationID == uuid.Nil && invitedUser.OrganizationID.Valid {
-			organizationID = invitedUser.OrganizationID.UUID
-			orgErr = nil
+		if err := resolveTenant(db, &organizationID, &projectID); err != nil {
+			return "", err
 		}
-	}
-	// Invite links identify the user by invite_token. Project and organization
-	// are already stored on that row, so the query parameters are optional for
-	// implicit invite acceptance. Every other flow must name a tenant.
-	if orgErr != nil && projectErr != nil && (inviteToken == "" || codeChallenge != "") {
-		return "", apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Invalid organization_id or project_id")
 	}
 
 	redirectURL := utilities.GetReferrer(r, config)
@@ -383,9 +377,14 @@ func (a *API) createAccountFromExternalIdentity(tx *storage.Connection, r *http.
 		identityData = structs.Map(userData.Metadata)
 	}
 
-	decision, terr := models.DetermineAccountLinking(tx, config, userData.Emails, aud, providerType, userData.Metadata.Subject, organization_id, project_id)
+	// Emails and external identities are unique per project, so look in the whole
+	// project and then refuse an account of another organization.
+	decision, terr := models.DetermineAccountLinking(tx, config, userData.Emails, aud, providerType, userData.Metadata.Subject, uuid.Nil, project_id)
 	if terr != nil {
 		return 0, nil, terr
+	}
+	if decision.User != nil && inOtherOrganization(decision.User, organization_id) {
+		return 0, nil, apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeEmailExists, "This account already belongs to another organization")
 	}
 
 	switch decision.Decision {
@@ -425,14 +424,16 @@ func (a *API) createAccountFromExternalIdentity(tx *storage.Connection, r *http.
 		if config.DisableSignup {
 			return 0, nil, apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeSignupDisabled, "Signups not allowed for this instance")
 		}
+		if err := checkSelfSignup(organization_id); err != nil {
+			return 0, nil, err
+		}
 
 		params := &SignupParams{
-			Provider:       providerType,
-			Email:          decision.CandidateEmail.Email,
-			Aud:            aud,
-			Data:           identityData,
-			OrganizationID: organization_id,
-			ProjectID:      project_id,
+			Provider:  providerType,
+			Email:     decision.CandidateEmail.Email,
+			Aud:       aud,
+			Data:      identityData,
+			ProjectID: project_id,
 		}
 
 		// This is a little bit of a hack. Let me explain: When
@@ -575,6 +576,15 @@ func (a *API) processInvite(r *http.Request, tx *storage.Connection, userData *p
 
 	if emailData == nil {
 		return nil, apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Invited email does not match emails from external provider").WithInternalMessage("invited=%s external=%s", user.Email, strings.Join(emails, ", "))
+	}
+
+	// An external account can be linked to one user per project.
+	if userData.Metadata != nil {
+		if _, err := models.FindIdentityByIdAndProvider(tx, userData.Metadata.Subject, providerType, uuid.Nil, user.ProjectID); err == nil {
+			return nil, apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeEmailExists, "This account already belongs to another user of this project")
+		} else if !models.IsNotFoundError(err) {
+			return nil, apierrors.NewInternalServerError("Database error finding identity").WithInternalError(err)
+		}
 	}
 
 	var identityData map[string]interface{}

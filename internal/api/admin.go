@@ -120,7 +120,10 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	db := a.db.WithContext(ctx)
 	aud := a.requestAud(ctx, r)
-	organization_id := a.requestOrganizationID(ctx, r)
+	organization_id, project_id, err := a.requestTenant(ctx, r, db)
+	if err != nil {
+		return err
+	}
 
 	sortParams, err := sort(r, map[string]bool{models.CreatedAt: true}, []models.SortField{{Name: models.CreatedAt, Dir: models.Descending}})
 	if err != nil {
@@ -130,7 +133,7 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) error {
 	filter := r.URL.Query().Get("filter")
 
 	if a.useCursorPagination(r) {
-		return a.adminUsersKeyset(w, r, db, aud, sortParams, filter)
+		return a.adminUsersKeyset(w, r, db, aud, sortParams, filter, organization_id, project_id)
 	}
 
 	pageParams, err := paginate(r)
@@ -138,7 +141,7 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) error {
 		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Bad Pagination Parameters: %v", err).WithInternalError(err)
 	}
 
-	users, err := models.FindUsersInAudience(db, aud, pageParams, sortParams, filter, organization_id, uuid.Nil)
+	users, err := models.FindUsersInAudience(db, aud, pageParams, sortParams, filter, organization_id, project_id)
 	if err != nil {
 		return apierrors.NewInternalServerError("Database error finding users").WithInternalError(err)
 	}
@@ -154,13 +157,13 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) error {
 // no COUNT(*) and no OFFSET. It fetches Limit+1 rows to detect whether another
 // page exists, trims to Limit, and emits the next cursor via both the response
 // body and a Link: rel="next" header.
-func (a *API) adminUsersKeyset(w http.ResponseWriter, r *http.Request, db *storage.Connection, aud string, sortParams *models.SortParams, filter string) error {
+func (a *API) adminUsersKeyset(w http.ResponseWriter, r *http.Request, db *storage.Connection, aud string, sortParams *models.SortParams, filter string, organizationID, projectID uuid.UUID) error {
 	p, err := parseKeysetParams(r)
 	if err != nil {
 		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Bad Pagination Parameters: %v", err).WithInternalError(err)
 	}
 
-	users, err := models.FindUsersInAudienceKeyset(db, aud, p, sortParams, filter)
+	users, err := models.FindUsersInAudienceKeyset(db, aud, p, sortParams, filter, organizationID, projectID)
 	if err != nil {
 		return apierrors.NewInternalServerError("Database error finding users").WithInternalError(err)
 	}
@@ -405,9 +408,11 @@ func (a *API) adminUserCreate(w http.ResponseWriter, r *http.Request) error {
 	config := a.config
 
 	adminUser := getAdminUser(ctx)
-	project_id := a.requestProjectID(ctx, r)
-	organization_id := a.requestOrganizationID(ctx, r)
 	params, err := a.getAdminParams(r)
+	if err != nil {
+		return err
+	}
+	organization_id, project_id, err := a.requestTenant(ctx, r, db)
 	if err != nil {
 		return err
 	}
@@ -427,7 +432,7 @@ func (a *API) adminUserCreate(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if user, err := models.IsDuplicatedEmail(db, params.Email, aud, nil, config.Experimental.ProviderLinkingDomains, organization_id, project_id); err != nil {
+		if user, err := models.IsDuplicatedEmail(db, params.Email, aud, nil, config.Experimental.ProviderLinkingDomains, uuid.Nil, project_id); err != nil {
 			return apierrors.NewInternalServerError("Database error checking email").WithInternalError(err)
 		} else if user != nil {
 			return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeEmailExists, DuplicateEmailMsg)
@@ -440,7 +445,7 @@ func (a *API) adminUserCreate(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if exists, err := models.IsDuplicatedPhone(db, params.Phone, aud, organization_id, project_id); err != nil {
+		if exists, err := models.IsDuplicatedPhone(db, params.Phone, aud, uuid.Nil, project_id); err != nil {
 			return apierrors.NewInternalServerError("Database error checking phone").WithInternalError(err)
 		} else if exists {
 			return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodePhoneExists, "Phone number already registered by another user")
@@ -650,6 +655,9 @@ func (a *API) adminUserDelete(w http.ResponseWriter, r *http.Request) error {
 			}
 		} else {
 			if terr := tx.Destroy(user); terr != nil {
+				if models.IsForeignKeyViolatedError(terr, "organizations_admin_id_fkey") {
+					return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeValidationFailed, "User is the admin of an organization. Delete the organization first")
+				}
 				return apierrors.NewInternalServerError("Database error deleting user").WithInternalError(terr)
 			}
 		}

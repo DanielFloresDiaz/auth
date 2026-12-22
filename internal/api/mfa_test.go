@@ -829,10 +829,9 @@ func signUp(ts *MFATestSuite, email, password string) (signUpResp AccessTokenRes
 	var buffer bytes.Buffer
 
 	require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{
-		"email":           email,
-		"password":        password,
-		"organization_id": ts.OrganizationID,
-		"project_id":      ts.ProjectID,
+		"email":      email,
+		"password":   password,
+		"project_id": ts.ProjectID,
 	}))
 
 	// Setup request

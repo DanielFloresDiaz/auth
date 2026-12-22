@@ -134,6 +134,15 @@ func (a *API) Signup(w http.ResponseWriter, r *http.Request) error {
 
 	params.ConfigureDefaults()
 
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
+	}
+	// Refused before looking for the user, so the answer does not reveal
+	// whether the account exists.
+	if err := checkSelfSignup(params.OrganizationID); err != nil {
+		return err
+	}
+
 	var err error
 	flowType := getFlowFromChallenge(params.CodeChallenge)
 
@@ -153,7 +162,7 @@ func (a *API) Signup(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		user, err = models.IsDuplicatedEmail(db, params.Email, params.Aud, nil, config.Experimental.ProviderLinkingDomains, params.OrganizationID, params.ProjectID)
+		user, err = models.IsDuplicatedEmail(db, params.Email, params.Aud, nil, config.Experimental.ProviderLinkingDomains, uuid.Nil, params.ProjectID)
 	case PhoneProvider:
 		if !config.External.Phone.Enabled {
 			return apierrors.NewBadRequestError(apierrors.ErrorCodePhoneProviderDisabled, "Phone signups are disabled")
@@ -162,7 +171,7 @@ func (a *API) Signup(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		user, err = models.FindUserByPhoneAndAudience(db, params.Phone, params.Aud, params.OrganizationID, params.ProjectID)
+		user, err = models.FindUserByPhoneAndAudience(db, params.Phone, params.Aud, uuid.Nil, params.ProjectID)
 	default:
 		msg := ""
 		if config.External.Email.Enabled && config.External.Phone.Enabled {
@@ -208,11 +217,7 @@ func (a *API) Signup(w http.ResponseWriter, r *http.Request) error {
 			}
 			// do not update the user because we can't be sure of their claimed identity
 		} else {
-
-			excludeColumns = append(excludeColumns, "organization_role")
-			if signupUser.OrganizationID.UUID == uuid.Nil {
-				excludeColumns = append(excludeColumns, "organization_id")
-			}
+			excludeColumns = append(excludeColumns, "organization_role", "organization_id")
 
 			user, terr = a.signupNewUser(tx, signupUser, excludeColumns...)
 			if terr != nil {
@@ -262,9 +267,8 @@ func (a *API) Signup(w http.ResponseWriter, r *http.Request) error {
 					return terr
 				}
 				if isPKCEFlow(flowType) {
-					organization_id := params.OrganizationID
-					project_id := params.ProjectID
-					_, terr := generateFlowState(tx, params.Provider, models.EmailSignup, params.CodeChallengeMethod, params.CodeChallenge, &user.ID, organization_id, project_id)
+					// an unconfirmed user may already be in an organization
+					_, terr := generateFlowState(tx, params.Provider, models.EmailSignup, params.CodeChallengeMethod, params.CodeChallenge, &user.ID, user.OrganizationID.UUID, user.ProjectID)
 					if terr != nil {
 						return terr
 					}

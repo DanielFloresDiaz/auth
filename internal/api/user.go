@@ -26,8 +26,6 @@ type UserUpdateParams struct {
 	Channel             string                 `json:"channel"`
 	CodeChallenge       string                 `json:"code_challenge"`
 	CodeChallengeMethod string                 `json:"code_challenge_method"`
-	OrganizationID      uuid.UUID              `json:"organization_id"`
-	ProjectID           uuid.UUID              `json:"project_id"`
 }
 
 func (a *API) validateUserUpdateParams(ctx context.Context, p *UserUpdateParams) error {
@@ -57,10 +55,6 @@ func (a *API) validateUserUpdateParams(ctx context.Context, p *UserUpdateParams)
 		if err := a.checkPasswordStrength(ctx, *p.Password); err != nil {
 			return err
 		}
-	}
-
-	if p.OrganizationID == uuid.Nil && p.ProjectID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Organization or project ID is required")
 	}
 
 	return nil
@@ -98,15 +92,6 @@ func (a *API) UserUpdate(w http.ResponseWriter, r *http.Request) error {
 
 	user := getUser(ctx)
 	session := getSession(ctx)
-
-	// The caller is already authenticated as this user. Duplicate checks still
-	// need a tenant, so use the user's own when the body does not name one.
-	if params.OrganizationID == uuid.Nil && params.ProjectID == uuid.Nil {
-		params.ProjectID = user.ProjectID
-		if user.OrganizationID.Valid {
-			params.OrganizationID = user.OrganizationID.UUID
-		}
-	}
 
 	if err := a.validateUserUpdateParams(ctx, params); err != nil {
 		return err
@@ -147,7 +132,7 @@ func (a *API) UserUpdate(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	if params.Email != "" && user.GetEmail() != params.Email {
-		if duplicateUser, err := models.IsDuplicatedEmail(db, params.Email, aud, user, config.Experimental.ProviderLinkingDomains, params.OrganizationID, params.ProjectID); err != nil {
+		if duplicateUser, err := models.IsDuplicatedEmail(db, params.Email, aud, user, config.Experimental.ProviderLinkingDomains, uuid.Nil, user.ProjectID); err != nil {
 			return apierrors.NewInternalServerError("Database error checking email").WithInternalError(err)
 		} else if duplicateUser != nil {
 			return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeEmailExists, DuplicateEmailMsg)
@@ -155,7 +140,7 @@ func (a *API) UserUpdate(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	if params.Phone != "" && user.GetPhone() != params.Phone {
-		if exists, err := models.IsDuplicatedPhone(db, params.Phone, aud, params.OrganizationID, uuid.Nil); err != nil {
+		if exists, err := models.IsDuplicatedPhone(db, params.Phone, aud, uuid.Nil, user.ProjectID); err != nil {
 			return apierrors.NewInternalServerError("Database error checking phone").WithInternalError(err)
 		} else if exists {
 			return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodePhoneExists, DuplicatePhoneMsg)
@@ -278,9 +263,7 @@ func (a *API) UserUpdate(w http.ResponseWriter, r *http.Request) error {
 			} else {
 				flowType := getFlowFromChallenge(params.CodeChallenge)
 				if isPKCEFlow(flowType) {
-					organization_id := params.OrganizationID
-					project_id := params.ProjectID
-					_, terr := generateFlowState(tx, models.EmailChange.String(), models.EmailChange, params.CodeChallengeMethod, params.CodeChallenge, &user.ID, organization_id, project_id)
+					_, terr := generateFlowState(tx, models.EmailChange.String(), models.EmailChange, params.CodeChallengeMethod, params.CodeChallenge, &user.ID, user.OrganizationID.UUID, user.ProjectID)
 					if terr != nil {
 						return terr
 					}

@@ -42,7 +42,7 @@ func (a *API) Web3Grant(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if !config.External.Web3Solana.Enabled {
 			return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeWeb3ProviderDisabled, "Solana Web3 provider is disabled")
 		}
-		if err := params.requireTenant(); err != nil {
+		if err := resolveTenant(a.db.WithContext(ctx), &params.OrganizationID, &params.ProjectID); err != nil {
 			return err
 		}
 		return a.web3GrantSolana(ctx, w, r, params)
@@ -50,7 +50,7 @@ func (a *API) Web3Grant(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if !config.External.Web3Ethereum.Enabled {
 			return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeWeb3ProviderDisabled, "Ethereum Web3 provider is disabled")
 		}
-		if err := params.requireTenant(); err != nil {
+		if err := resolveTenant(a.db.WithContext(ctx), &params.OrganizationID, &params.ProjectID); err != nil {
 			return err
 		}
 		return a.web3GrantEthereum(ctx, w, r, params)
@@ -58,13 +58,6 @@ func (a *API) Web3Grant(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return apierrors.NewBadRequestError(apierrors.ErrorCodeWeb3UnsupportedChain, "Unsupported chain")
 	}
 
-}
-
-func (p *Web3GrantParams) requireTenant() error {
-	if p.ProjectID == uuid.Nil && p.OrganizationID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Organization ID or Project ID is required")
-	}
-	return nil
 }
 
 func (a *API) web3GrantSolana(ctx context.Context, w http.ResponseWriter, r *http.Request, params *Web3GrantParams) error {

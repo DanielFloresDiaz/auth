@@ -82,7 +82,7 @@ func (a *API) triggerBeforeUserCreatedExternal(
 	err = db.Transaction(func(tx *storage.Connection) error {
 		decision, err = models.DetermineAccountLinking(
 			tx, config, userData.Emails, aud,
-			providerType, userData.Metadata.Subject, organizationID, projectID,
+			providerType, userData.Metadata.Subject, uuid.Nil, projectID,
 		)
 		if err != nil {
 			return err
@@ -106,14 +106,16 @@ func (a *API) triggerBeforeUserCreatedExternal(
 			apierrors.ErrorCodeSignupDisabled,
 			"Signups not allowed for this instance")
 	}
+	if err := checkSelfSignup(organizationID); err != nil {
+		return err
+	}
 
 	params := &SignupParams{
-		Provider:       providerType,
-		Email:          decision.CandidateEmail.Email,
-		Aud:            aud,
-		Data:           identityData,
-		OrganizationID: organizationID,
-		ProjectID:      projectID,
+		Provider:  providerType,
+		Email:     decision.CandidateEmail.Email,
+		Aud:       aud,
+		Data:      identityData,
+		ProjectID: projectID,
 	}
 
 	isSSOUser := strings.HasPrefix(decision.LinkingDomain, "sso:")

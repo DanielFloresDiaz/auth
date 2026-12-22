@@ -190,10 +190,9 @@ func (ts *PhoneTestSuite) TestMissingSmsProviderConfig() {
 			method:   http.MethodPost,
 			header:   "",
 			body: map[string]string{
-				"phone":           "1234567890",
-				"password":        "testpassword",
-				"organization_id": ts.OrganizationID.String(),
-				"project_id":      ts.ProjectID.String(),
+				"phone":      "1234567890",
+				"password":   "testpassword",
+				"project_id": ts.ProjectID.String(),
 			},
 			expected: map[string]interface{}{
 				"code":    http.StatusInternalServerError,
@@ -333,10 +332,9 @@ func (ts *PhoneTestSuite) TestSendSMSHook() {
 		            end; $$ language plpgsql;`,
 			header: "",
 			body: map[string]string{
-				"phone":           "1234567890",
-				"organization_id": ts.OrganizationID.String(),
-				"project_id":      ts.ProjectID.String(),
-				"password":        "testpassword",
+				"phone":      "1234567890",
+				"project_id": ts.ProjectID.String(),
+				"password":   "testpassword",
 			},
 			expectedCode:           http.StatusOK,
 			hookFunctionIdentifier: "send_sms_signup(input jsonb)",

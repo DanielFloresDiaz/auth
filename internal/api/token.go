@@ -123,6 +123,9 @@ func (a *API) ResourceOwnerPasswordGrant(ctx context.Context, w http.ResponseWri
 	if err := params.Validate(a); err != nil {
 		return err
 	}
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
+	}
 
 	aud := a.requestAud(ctx, r)
 	config := a.config

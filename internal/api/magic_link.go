@@ -65,6 +65,9 @@ func (a *API) MagicLink(w http.ResponseWriter, r *http.Request) error {
 	if err := params.Validate(a); err != nil {
 		return err
 	}
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
+	}
 
 	if params.Data == nil {
 		params.Data = make(map[string]interface{})
@@ -102,8 +105,14 @@ func (a *API) MagicLink(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if isNewUser {
+		if user == nil {
+			if err := checkSelfSignup(params.OrganizationID); err != nil {
+				return err
+			}
+		}
 		// User either doesn't exist or hasn't completed the signup process.
-		// Sign them up with temporary password.
+		// Sign them up with temporary password. An unconfirmed user keeps their
+		// organization, so it is not sent.
 		password := crypto.GeneratePassword(config.Password.RequiredCharacters, 33)
 
 		signUpParams := &SignupParams{
@@ -112,7 +121,6 @@ func (a *API) MagicLink(w http.ResponseWriter, r *http.Request) error {
 			Data:                params.Data,
 			CodeChallengeMethod: params.CodeChallengeMethod,
 			CodeChallenge:       params.CodeChallenge,
-			OrganizationID:      params.OrganizationID,
 			ProjectID:           params.ProjectID,
 		}
 		newBodyContent, err := json.Marshal(signUpParams)

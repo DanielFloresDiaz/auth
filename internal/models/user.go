@@ -336,7 +336,7 @@ func (u *User) UpdateUserEmailFromIdentities(tx *storage.Connection, mailerAutoc
 
 	var primaryIdentity *Identity
 	for _, i := range identities {
-		if _, terr := FindUserByEmailAndAudience(tx, i.GetEmail(), u.Aud, u.OrganizationID.UUID, uuid.Nil); terr != nil {
+		if _, terr := FindUserByEmailAndAudience(tx, i.GetEmail(), u.Aud, uuid.Nil, u.ProjectID); terr != nil {
 			if IsNotFoundError(terr) {
 				// the identity's email is not used by another user
 				// so we can set it as the primary identity
@@ -964,6 +964,10 @@ func FindUsersInAudience(tx *storage.Connection, aud string, pageParams *Paginat
 		args = append(args, organization_id)
 		query += " and organization_id = ?"
 	}
+	if project_id != uuid.Nil {
+		args = append(args, project_id)
+		query += " and project_id = ?"
+	}
 	q := tx.Q().Where(query, args...)
 
 	if filter != "" {
@@ -998,9 +1002,19 @@ func FindUsersInAudience(tx *storage.Connection, aud string, pageParams *Paginat
 // (default DESC). The id tiebreaker is required because created_at is not
 // unique; without it a page boundary inside a same-timestamp group would skip
 // or duplicate rows.
-func FindUsersInAudienceKeyset(tx *storage.Connection, aud string, p *KeysetPagination, sortParams *SortParams, filter string) ([]*User, error) {
+func FindUsersInAudienceKeyset(tx *storage.Connection, aud string, p *KeysetPagination, sortParams *SortParams, filter string, organizationID, projectID uuid.UUID) ([]*User, error) {
+	if organizationID == uuid.Nil && projectID == uuid.Nil {
+		return nil, errors.New("organization_id or project_id must be provided")
+	}
+
 	users := []*User{}
 	q := tx.Q().Where("instance_id = ? and aud = ?", uuid.Nil, aud)
+	if organizationID != uuid.Nil {
+		q = q.Where("organization_id = ?", organizationID)
+	}
+	if projectID != uuid.Nil {
+		q = q.Where("project_id = ?", projectID)
+	}
 
 	if filter != "" {
 		lf := "%" + filter + "%"
@@ -1130,7 +1144,7 @@ func IsDuplicatedPhone(tx *storage.Connection, phone string, aud string, organiz
 	if organization_id == uuid.Nil && project_id == uuid.Nil {
 		return false, errors.New("organization_id or project_id must be provided")
 	}
-	_, err := FindUserByPhoneAndAudience(tx, phone, aud, organization_id, uuid.Nil)
+	_, err := FindUserByPhoneAndAudience(tx, phone, aud, organization_id, project_id)
 	if err != nil {
 		if IsNotFoundError(err) {
 			return false, nil
@@ -1363,8 +1377,8 @@ func FindUserByPhoneChangeAndAudience(tx *storage.Connection, phone, aud string,
 
 	var query string
 	var args []interface{}
-	args = append(args, uuid.Nil, phone, aud)
-	query = "instance_id = ? and phone_change = ? and aud = ?"
+	args = append(args, uuid.Nil, phone, aud, false)
+	query = "instance_id = ? and phone_change = ? and aud = ? and is_sso_user = ?"
 
 	if organization_id == uuid.Nil && project_id == uuid.Nil {
 		return nil, errors.New("organization_id or project_id must be provided")

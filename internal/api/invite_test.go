@@ -231,8 +231,7 @@ func (ts *InviteTestSuite) TestInviteAfterSignupShouldNotReturnSensitiveFields()
 		"data": map[string]interface{}{
 			"a": 1,
 		},
-		"organization_id": ts.OrganizationID.String(),
-		"project_id":      ts.ProjectID.String(),
+		"project_id": ts.ProjectID.String(),
 	}))
 
 	// Setup request

@@ -151,6 +151,10 @@ paths:
                 issuer:
                   type: string
                   description: If `provider` is `azure` then you can specify any Azure OIDC issuer string here, which will be used for verification.
+                organization_id:
+                  $ref: "#/components/schemas/OrganizationID"
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 gotrue_meta_security:
                   $ref: "#/components/schemas/GoTrueSecurity"
                 auth_code:
@@ -292,6 +296,10 @@ paths:
                   format: phone
                   description: >
                     Applicable only if `type` is with regards to an phone number.
+                organization_id:
+                  $ref: "#/components/schemas/OrganizationID"
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 redirect_to:
                   type: string
                   format: uri
@@ -331,9 +339,21 @@ paths:
           schema:
             type: string
             pattern: "[^ ]+( +[^ ]+)*"
+        - name: organization_id
+          in: query
+          description: Organization an existing user signs in to. `organization_id` or `project_id` is required, unless `invite_token` is given. A new user must leave it out, or the sign-in ends with the error `signup_disabled`.
+          schema:
+            type: string
+            format: uuid
+        - name: project_id
+          in: query
+          description: Project the user signs in to. Must be the project of `organization_id` when both are given.
+          schema:
+            type: string
+            format: uuid
         - name: invite_token
           in: query
-          description: (Optional) A token representing a previous invitation of the user. A successful sign-in with OAuth will mark the invitation as completed.
+          description: (Optional) A token representing a previous invitation of the user. A successful sign-in with OAuth will mark the invitation as completed. The organization and project of the invitation are used, and `organization_id` and `project_id` are ignored.
           schema:
             type: string
         - name: redirect_to
@@ -359,7 +379,7 @@ paths:
     post:
       summary: Signs a user up.
       description: >
-        Creates a new user.
+        Creates a new user. Solomon fork: `project_id` is required, and a request with `organization_id` returns 422. An organization can only be joined with an invite.
       tags:
         - auth
       security:
@@ -403,6 +423,8 @@ paths:
                     - whatsapp
                 password:
                   type: string
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 data:
                   type: object
                 code_challenge:
@@ -449,6 +471,10 @@ paths:
                 email:
                   type: string
                   format: email
+                organization_id:
+                  $ref: "#/components/schemas/OrganizationID"
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 code_challenge:
                   type: string
                 code_challenge_method:
@@ -508,6 +534,10 @@ paths:
                     - email_change
                     - sms
                     - phone_change
+                organization_id:
+                  $ref: "#/components/schemas/OrganizationID"
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 gotrue_meta_security:
                   $ref: "#/components/schemas/GoTrueSecurity"
       responses:
@@ -554,6 +584,10 @@ paths:
                   format: email
                 data:
                   type: object
+                organization_id:
+                  $ref: "#/components/schemas/OrganizationID"
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 gotrue_meta_security:
                   $ref: "#/components/schemas/GoTrueSecurity"
       responses:
@@ -600,6 +634,10 @@ paths:
                     - whatsapp
                 create_user:
                   type: boolean
+                organization_id:
+                  $ref: "#/components/schemas/OrganizationID"
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 data:
                   type: object
                 code_challenge_method:
@@ -1749,6 +1787,10 @@ paths:
                 skip_http_redirect:
                   type: boolean
                   description: Set to `true` if the response to this request should not be a HTTP 303 redirect -- useful for browser-based applications.
+                organization_id:
+                  $ref: "#/components/schemas/OrganizationID"
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 code_challenge:
                   type: string
                 code_challenge_method:
@@ -1893,7 +1935,7 @@ paths:
                 project_id:
                   type: string
                   format: uuid
-                  description: Project the invited user joins. Required if `organization_id` is not set. Also selects the per-project email theme.
+                  description: Project the invited user joins. Required if `organization_id` is not set, and must be its project otherwise. Also selects the per-project email theme.
       responses:
         200:
           description: An invitation has been sent to the user.
@@ -1910,7 +1952,7 @@ paths:
         400:
           $ref: "#/components/responses/BadRequestResponse"
         422:
-          description: User already exists and has confirmed their address.
+          description: The user already exists and has confirmed their address, or belongs to another organization of the project (`email_exists`).
           content:
             application/json:
               schema:
@@ -2080,6 +2122,10 @@ paths:
                 new_email:
                   type: string
                   format: email
+                organization_id:
+                  $ref: "#/components/schemas/OrganizationID"
+                project_id:
+                  $ref: "#/components/schemas/ProjectID"
                 password:
                   type: string
                 data:
@@ -2234,12 +2280,27 @@ paths:
   /admin/users:
     get:
       summary: Fetch a listing of users.
+      description: >
+        Solomon fork: lists the users of one organization or project. It comes from the token, or from the query
+        parameters when the token has none, as with a `service_role` token. Returns 400 when neither names one.
       tags:
         - admin
       security:
         - APIKeyAuth: []
           AdminAuth: []
       parameters:
+        - name: organization_id
+          in: query
+          description: Only used when the token has no organization or project.
+          schema:
+            type: string
+            format: uuid
+        - name: project_id
+          in: query
+          description: Only used when the token has no organization or project.
+          schema:
+            type: string
+            format: uuid
         - name: page
           in: query
           schema:
@@ -2267,6 +2328,8 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/UserSchema"
+        400:
+          $ref: "#/components/responses/BadRequestResponse"
         401:
           $ref: "#/components/responses/UnauthorizedResponse"
         403:
@@ -4093,6 +4156,18 @@ components:
         When deployed on Supabase, this server requires an `apikey` header containing a valid Supabase-issued API key to call any endpoint.
 
   schemas:
+    OrganizationID:
+      type: string
+      format: uuid
+      description: >
+        Solomon fork. Organization of an existing user. `organization_id` or `project_id` is required. An unknown ID, or an organization of another project, returns 400. A public request that would create a new user must leave it out, or it is refused with `signup_disabled`. Only invites and admin requests put a new user in an organization.
+
+    ProjectID:
+      type: string
+      format: uuid
+      description: >
+        Solomon fork. Project of the user. Taken from `organization_id` when missing. An email address, a phone number and an external account belong to one user per project, SSO users excepted.
+
     GoTrueSecurity:
       type: object
       description: >

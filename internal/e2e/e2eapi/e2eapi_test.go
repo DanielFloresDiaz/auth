@@ -55,10 +55,9 @@ func (ts *E2EAPITestSuite) TestInstance() {
 	ts.Run("Success", func() {
 		email := "e2eapitest_" + uuid.Must(uuid.NewV4()).String() + "@localhost"
 		req := &api.SignupParams{
-			Email:          email,
-			Password:       "password",
-			OrganizationID: ts.OrganizationID,
-			ProjectID:      ts.ProjectID,
+			Email:     email,
+			Password:  "password",
+			ProjectID: ts.ProjectID,
 		}
 		res := new(models.User)
 		err := Do(ctx, http.MethodPost, ts.Instance.APIServer.URL+"/signup", req, res)

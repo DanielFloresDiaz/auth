@@ -42,7 +42,7 @@ func (p *IdTokenGrantParams) Validate(a *API) error {
 		return apierrors.NewOAuthError("invalid request", "provider or client_id and issuer required")
 	}
 
-	if p.ProjectID == uuid.Nil && p.OrganizationID == uuid.Nil {
+	if !p.LinkIdentity && p.ProjectID == uuid.Nil && p.OrganizationID == uuid.Nil {
 		return apierrors.NewOAuthError("invalid request", "Organization ID is required or Project ID required for Admin login")
 	}
 
@@ -232,6 +232,12 @@ func (a *API) IdTokenGrant(ctx context.Context, w http.ResponseWriter, r *http.R
 
 	if err := params.Validate(a); err != nil {
 		return err
+	}
+	// Linking uses the tenant of the signed-in user.
+	if !params.LinkIdentity {
+		if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+			return err
+		}
 	}
 
 	if params.LinkIdentity {

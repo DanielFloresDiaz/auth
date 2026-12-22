@@ -67,6 +67,16 @@ func findOrganization(tx *storage.Connection, query string, args ...interface{})
 	return obj, nil
 }
 
+// FindOrganizationProjectID returns the project an organization belongs to, or
+// uuid.Nil when the organization does not exist.
+func FindOrganizationProjectID(tx *storage.Connection, organizationID uuid.UUID) (uuid.UUID, error) {
+	org, err := findOrganization(tx, "id = ?", organizationID)
+	if err != nil || org == nil {
+		return uuid.Nil, err
+	}
+	return org.ProjectID, nil
+}
+
 // FindOrganizationZDR returns the zero-data-retention flag for an organization.
 // Users without an organization get false. An organization that cannot be read (missing row, or hidden by
 // row level security) is an error, so a token never silently says zdr=false for a ZDR organization.

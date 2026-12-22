@@ -44,8 +44,8 @@ func (ts *ExternalTestSuite) SetupTest() {
 	ts.Config.DisableSignup = false
 	ts.Config.Mailer.Autoconfirm = false
 
-	// Initialize the database with project, organization, and admin user
-	ts.ProjectID, ts.OrganizationID, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
+	// People create accounts in the project alone, so OrganizationID stays empty
+	ts.ProjectID, _, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
 }
 
 func (ts *ExternalTestSuite) TestAutomaticLinkIdentityWritesAuditLog() {

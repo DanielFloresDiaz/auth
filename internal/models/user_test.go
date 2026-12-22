@@ -195,7 +195,7 @@ func (ts *UserTestSuite) TestFindUsersInAudienceKeyset() {
 		}
 
 		p := &KeysetPagination{Limit: 2}
-		users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "")
+		users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "", ts.OrganizationID, uuid.Nil)
 		require.NoError(ts.T(), err)
 		// Limit+1 fetched so the caller can detect there is a next page.
 		require.Len(ts.T(), users, 3)
@@ -219,7 +219,7 @@ func (ts *UserTestSuite) TestFindUsersInAudienceKeyset() {
 		var after *KeysetCursor
 		for page := 0; page < 10; page++ {
 			p := &KeysetPagination{Limit: 1, After: after}
-			users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "")
+			users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "", ts.OrganizationID, uuid.Nil)
 			require.NoError(ts.T(), err)
 			if len(users) == 0 {
 				break
@@ -250,7 +250,7 @@ func (ts *UserTestSuite) TestFindUsersInAudienceKeyset() {
 		}
 
 		p := &KeysetPagination{Limit: 50}
-		users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "")
+		users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "", ts.OrganizationID, uuid.Nil)
 		require.NoError(ts.T(), err)
 		require.Len(ts.T(), users, 2)
 	})
@@ -261,10 +261,27 @@ func (ts *UserTestSuite) TestFindUsersInAudienceKeyset() {
 		ts.createUserAt("haystack@example.com", base.Add(time.Minute))
 
 		p := &KeysetPagination{Limit: 50}
-		users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "needle")
+		users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "needle", ts.OrganizationID, uuid.Nil)
 		require.NoError(ts.T(), err)
 		require.Len(ts.T(), users, 1)
 		require.Equal(ts.T(), "needle@example.com", users[0].GetEmail())
+	})
+
+	ts.Run("only lists the requested tenant", func() {
+		ts.resetTenant()
+		ts.createUserAt("tenant@example.com", base)
+
+		p := &KeysetPagination{Limit: 50}
+		users, err := FindUsersInAudienceKeyset(ts.db, "test", p, nil, "", uuid.Nil, ts.ProjectID)
+		require.NoError(ts.T(), err)
+		require.Len(ts.T(), users, 1)
+
+		users, err = FindUsersInAudienceKeyset(ts.db, "test", p, nil, "", uuid.Must(uuid.NewV4()), uuid.Nil)
+		require.NoError(ts.T(), err)
+		require.Empty(ts.T(), users)
+
+		_, err = FindUsersInAudienceKeyset(ts.db, "test", p, nil, "", uuid.Nil, uuid.Nil)
+		require.Error(ts.T(), err)
 	})
 
 	ts.Run("non-created_at sort field is rejected", func() {
@@ -272,7 +289,7 @@ func (ts *UserTestSuite) TestFindUsersInAudienceKeyset() {
 		ts.createUserAt("x@example.com", base)
 
 		sp := &SortParams{Fields: []SortField{{Name: "email", Dir: Ascending}}}
-		_, err := FindUsersInAudienceKeyset(ts.db, "test", &KeysetPagination{Limit: 10}, sp, "")
+		_, err := FindUsersInAudienceKeyset(ts.db, "test", &KeysetPagination{Limit: 10}, sp, "", ts.OrganizationID, uuid.Nil)
 		require.Error(ts.T(), err)
 	})
 
@@ -284,13 +301,13 @@ func (ts *UserTestSuite) TestFindUsersInAudienceKeyset() {
 
 		sp := &SortParams{Fields: []SortField{{Name: CreatedAt, Dir: Ascending}}}
 		p := &KeysetPagination{Limit: 1}
-		first, err := FindUsersInAudienceKeyset(ts.db, "test", p, sp, "")
+		first, err := FindUsersInAudienceKeyset(ts.db, "test", p, sp, "", ts.OrganizationID, uuid.Nil)
 		require.NoError(ts.T(), err)
 		require.Len(ts.T(), first, 2) // Limit+1
 		require.Equal(ts.T(), "asc0@example.com", first[0].GetEmail())
 
 		after := &KeysetCursor{CreatedAt: first[0].CreatedAt, ID: first[0].ID}
-		next, err := FindUsersInAudienceKeyset(ts.db, "test", &KeysetPagination{Limit: 1, After: after}, sp, "")
+		next, err := FindUsersInAudienceKeyset(ts.db, "test", &KeysetPagination{Limit: 1, After: after}, sp, "", ts.OrganizationID, uuid.Nil)
 		require.NoError(ts.T(), err)
 		require.Len(ts.T(), next, 2)
 		require.Equal(ts.T(), "asc1@example.com", next[0].GetEmail())
@@ -1001,7 +1018,7 @@ func (ts *UserTestSuite) TestCreateMultipleAdminUsersWithSameEmailSameProject() 
 	require.Equal(ts.T(), user1.Email, user2.Email)
 }
 
-func (ts *UserTestSuite) TestCreateMultpleUsersWithSameEmailDifferentOrganizations() {
+func (ts *UserTestSuite) TestCreateUserWithSameEmailInAnotherOrganization() {
 	projectID := uuid.Must(uuid.NewV4())
 
 	// Create project
@@ -1036,13 +1053,57 @@ func (ts *UserTestSuite) TestCreateMultpleUsersWithSameEmailDifferentOrganizatio
 	require.NoError(ts.T(), err)
 	require.NoError(ts.T(), ts.db.Create(user1, "organization_role"))
 
-	// Create user 2
-	user2, err := NewUser("", "example@example.com", "test", "", nil, organizationID2, projectID)
-	require.NoError(ts.T(), err)
-	require.NoError(ts.T(), ts.db.Create(user2, "organization_role"))
+	// One account per email in a project, whatever the organization or the letter case
+	for _, email := range []string{"example@example.com", "Example@example.com"} {
+		user2, err := NewUser("", "placeholder@example.com", "test", "", nil, organizationID2, projectID)
+		require.NoError(ts.T(), err)
+		user2.Email = storage.NullString(email)
+		require.ErrorContains(ts.T(), ts.db.Create(user2, "organization_role"), "users_email_project_unique")
+	}
 
-	// Check if user 1 and user 2 have the same email
-	require.Equal(ts.T(), user1.Email, user2.Email)
+	// SSO users are not limited
+	ssoUser, err := NewUser("", "example@example.com", "", "", nil, organizationID1, projectID)
+	require.NoError(ts.T(), err)
+	ssoUser.IsSSOUser = true
+	require.NoError(ts.T(), ts.db.Create(ssoUser, "organization_role"))
+}
+
+func (ts *UserTestSuite) TestTenantConstraints() {
+	ts.resetTenant()
+
+	otherProjectID := uuid.Must(uuid.NewV4())
+	require.NoError(ts.T(), ts.setup_db.RawQuery("INSERT INTO auth.projects (id, name) VALUES (?, ?)", otherProjectID, otherProjectID.String()).Exec())
+
+	user, err := NewUser("", "tenant-constraints@example.com", "test", "", nil, uuid.Nil, ts.ProjectID)
+	require.NoError(ts.T(), err)
+	require.NoError(ts.T(), ts.db.Create(user, "organization_id", "organization_role"))
+	setTenant := func(organizationID, projectID interface{}) error {
+		return ts.db.RawQuery("UPDATE users SET organization_id = ?, project_id = ? WHERE id = ?", organizationID, projectID, user.ID).Exec()
+	}
+
+	// The organization can be set once, and then neither changed nor cleared
+	require.NoError(ts.T(), setTenant(ts.OrganizationID, ts.ProjectID))
+	require.ErrorContains(ts.T(), setTenant(nil, ts.ProjectID), "organization_id cannot be changed")
+	require.ErrorContains(ts.T(), setTenant(uuid.Must(uuid.NewV4()), ts.ProjectID), "organization_id cannot be changed")
+
+	// The organization must belong to the project
+	mismatched, err := NewUser("", "tenant-mismatch@example.com", "test", "", nil, ts.OrganizationID, otherProjectID)
+	require.NoError(ts.T(), err)
+	require.ErrorContains(ts.T(), ts.db.Create(mismatched, "organization_role"), "users_organization_id_project_id_fkey")
+
+	// Login flows do not block the deletion of their organization
+	flow, err := NewFlowState(FlowStateParams{
+		ProviderType:         "google",
+		AuthenticationMethod: OAuth,
+		UserID:               &user.ID,
+		OrganizationID:       uuid.NullUUID{UUID: ts.OrganizationID, Valid: true},
+		ProjectID:            ts.ProjectID,
+	})
+	require.NoError(ts.T(), err)
+	require.NoError(ts.T(), ts.db.Create(flow))
+	require.NoError(ts.T(), ts.setup_db.RawQuery("DELETE FROM auth.organizations WHERE id = ?", ts.OrganizationID).Exec())
+	_, err = FindFlowStateByID(ts.db, flow.ID.String())
+	require.True(ts.T(), IsNotFoundError(err))
 }
 
 func (ts *UserTestSuite) TestCreateMultpleUsersWithSameEmailSameOrganization() {

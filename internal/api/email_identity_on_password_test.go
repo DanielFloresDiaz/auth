@@ -43,7 +43,8 @@ func TestEmailIdentityOnPasswordSet(t *testing.T) {
 }
 
 func (ts *EmailIdentityOnPasswordSetTestSuite) SetupTest() {
-	ts.ProjectID, ts.OrganizationID, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
+	// People create accounts in the project alone, so OrganizationID stays empty
+	ts.ProjectID, _, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
 
 	ts.Config.DisableSignup = false
 	ts.Config.External.Email.Enabled = true

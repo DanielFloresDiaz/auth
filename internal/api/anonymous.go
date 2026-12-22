@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 
-	"github.com/gofrs/uuid"
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/metering"
 	"github.com/supabase/auth/internal/models"
@@ -25,12 +24,11 @@ func (a *API) SignupAnonymously(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	if params.OrganizationID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Organization ID is required")
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
 	}
-
-	if params.ProjectID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Project ID is required")
+	if err := checkSelfSignup(params.OrganizationID); err != nil {
+		return err
 	}
 
 	params.Aud = aud
@@ -50,10 +48,7 @@ func (a *API) SignupAnonymously(w http.ResponseWriter, r *http.Request) error {
 	var token *AccessTokenResponse
 	err = db.Transaction(func(tx *storage.Connection) error {
 		var terr error
-		var excludeColumns []string
-		excludeColumns = append(excludeColumns, "organization_role")
-
-		newUser, terr = a.signupNewUser(tx, newUser, excludeColumns...)
+		newUser, terr = a.signupNewUser(tx, newUser, "organization_id", "organization_role")
 		if terr != nil {
 			return terr
 		}

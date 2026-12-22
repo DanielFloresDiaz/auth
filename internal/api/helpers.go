@@ -12,8 +12,6 @@ import (
 	"github.com/supabase/auth/internal/models"
 
 	"github.com/supabase/auth/internal/utilities"
-
-	"github.com/gofrs/uuid"
 )
 
 func sendJSON(w http.ResponseWriter, status int, obj interface{}) error {
@@ -45,23 +43,6 @@ func (a *API) requestAud(ctx context.Context, r *http.Request) string {
 
 	// Finally, return the default if none of the above methods are successful
 	return config.JWT.Aud
-}
-
-func (a *API) requestOrganizationID(ctx context.Context, r *http.Request) uuid.UUID {
-	claims := getClaims(ctx)
-	if claims != nil {
-		return claims.OrganizationID
-	}
-	return uuid.Nil
-}
-
-//lint:ignore U1000 This function is kept for API completeness and future use
-func (a *API) requestProjectID(ctx context.Context, r *http.Request) uuid.UUID {
-	claims := getClaims(ctx)
-	if claims != nil {
-		return claims.ProjectID
-	}
-	return uuid.Nil
 }
 
 type RequestParams interface {

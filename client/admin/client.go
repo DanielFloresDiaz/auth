@@ -610,6 +610,9 @@ type OAuthClientSchemaResponseTypes string
 // OAuthClientSchemaTokenEndpointAuthMethod Authentication method for the token endpoint
 type OAuthClientSchemaTokenEndpointAuthMethod string
 
+// OrganizationID Solomon fork. Organization of an existing user. `organization_id` or `project_id` is required. An unknown ID, or an organization of another project, returns 400. A public request that would create a new user must leave it out, or it is refused with `signup_disabled`. Only invites and admin requests put a new user in an organization.
+type OrganizationID = openapi_types.UUID
+
 // PasskeySchema defines model for PasskeySchema.
 type PasskeySchema struct {
 	CreatedAt *time.Time `json:"created_at,omitempty"`
@@ -619,6 +622,9 @@ type PasskeySchema struct {
 	Id           *openapi_types.UUID `json:"id,omitempty"`
 	LastUsedAt   *time.Time          `json:"last_used_at,omitempty"`
 }
+
+// ProjectID Solomon fork. Project of the user. Taken from `organization_id` when missing. An email address, a phone number and an external account belong to one user per project, SSO users excepted.
+type ProjectID = openapi_types.UUID
 
 // SAMLAttributeMappingSchema defines model for SAMLAttributeMappingSchema.
 type SAMLAttributeMappingSchema struct {
@@ -863,10 +869,16 @@ type PutAdminCustomProvidersIdentifierJSONBodyClientAuthMethod string
 
 // PostAdminGenerateLinkJSONBody defines parameters for PostAdminGenerateLink.
 type PostAdminGenerateLinkJSONBody struct {
-	Data       *map[string]interface{}           `json:"data,omitempty"`
-	Email      openapi_types.Email               `json:"email"`
-	NewEmail   *openapi_types.Email              `json:"new_email,omitempty"`
-	Password   *string                           `json:"password,omitempty"`
+	Data     *map[string]interface{} `json:"data,omitempty"`
+	Email    openapi_types.Email     `json:"email"`
+	NewEmail *openapi_types.Email    `json:"new_email,omitempty"`
+
+	// OrganizationId Solomon fork. Organization of an existing user. `organization_id` or `project_id` is required. An unknown ID, or an organization of another project, returns 400. A public request that would create a new user must leave it out, or it is refused with `signup_disabled`. Only invites and admin requests put a new user in an organization.
+	OrganizationId *OrganizationID `json:"organization_id,omitempty"`
+	Password       *string         `json:"password,omitempty"`
+
+	// ProjectId Solomon fork. Project of the user. Taken from `organization_id` when missing. An email address, a phone number and an external account belong to one user per project, SSO users excepted.
+	ProjectId  *ProjectID                        `json:"project_id,omitempty"`
 	RedirectTo *string                           `json:"redirect_to,omitempty"`
 	Type       PostAdminGenerateLinkJSONBodyType `json:"type"`
 }
@@ -984,8 +996,13 @@ type PutAdminSsoProvidersSsoProviderIdJSONBody struct {
 
 // GetAdminUsersParams defines parameters for GetAdminUsers.
 type GetAdminUsersParams struct {
-	Page    *int `form:"page,omitempty" json:"page,omitempty"`
-	PerPage *int `form:"per_page,omitempty" json:"per_page,omitempty"`
+	// OrganizationId Only used when the token has no organization or project.
+	OrganizationId *openapi_types.UUID `form:"organization_id,omitempty" json:"organization_id,omitempty"`
+
+	// ProjectId Only used when the token has no organization or project.
+	ProjectId *openapi_types.UUID `form:"project_id,omitempty" json:"project_id,omitempty"`
+	Page      *int                `form:"page,omitempty" json:"page,omitempty"`
+	PerPage   *int                `form:"per_page,omitempty" json:"per_page,omitempty"`
 }
 
 // DeleteAdminUsersUserIdJSONBody defines parameters for DeleteAdminUsersUserId.
@@ -1006,7 +1023,7 @@ type PostInviteJSONBody struct {
 	// OrganizationId Organization the invited user joins. Required if `project_id` is not set.
 	OrganizationId *openapi_types.UUID `json:"organization_id,omitempty"`
 
-	// ProjectId Project the invited user joins. Required if `organization_id` is not set. Also selects the per-project email theme.
+	// ProjectId Project the invited user joins. Required if `organization_id` is not set, and must be its project otherwise. Also selects the per-project email theme.
 	ProjectId *openapi_types.UUID `json:"project_id,omitempty"`
 }
 
@@ -1433,6 +1450,8 @@ type ClientInterface interface {
 	PutAdminSsoProvidersSsoProviderId(ctx context.Context, ssoProviderId openapi_types.UUID, body PutAdminSsoProvidersSsoProviderIdJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetAdminUsers Fetch a listing of users.
+	//
+	// Solomon fork: lists the users of one organization or project. It comes from the token, or from the query parameters when the token has none, as with a `service_role` token. Returns 400 when neither names one.
 	//
 	// Corresponds with GET /admin/users (the `GetAdminUsers` operationId).
 	GetAdminUsers(ctx context.Context, params *GetAdminUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1963,6 +1982,8 @@ func (c *Client) PutAdminSsoProvidersSsoProviderId(ctx context.Context, ssoProvi
 }
 
 // GetAdminUsers Fetch a listing of users.
+//
+// Solomon fork: lists the users of one organization or project. It comes from the token, or from the query parameters when the token has none, as with a `service_role` token. Returns 400 when neither names one.
 //
 // Corresponds with GET /admin/users (the `GetAdminUsers` operationId).
 func (c *Client) GetAdminUsers(ctx context.Context, params *GetAdminUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2974,6 +2995,30 @@ func NewGetAdminUsersRequest(server string, params *GetAdminUsersParams) (*http.
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
+		if params.OrganizationId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "organization_id", *params.OrganizationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Page != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page", *params.Page, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
@@ -3638,6 +3683,8 @@ type ClientWithResponsesInterface interface {
 	PutAdminSsoProvidersSsoProviderIdWithResponse(ctx context.Context, ssoProviderId openapi_types.UUID, body PutAdminSsoProvidersSsoProviderIdJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAdminSsoProvidersSsoProviderIdResponse, error)
 
 	// GetAdminUsersWithResponse Fetch a listing of users.
+	//
+	// Solomon fork: lists the users of one organization or project. It comes from the token, or from the query parameters when the token has none, as with a `service_role` token. Returns 400 when neither names one.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -4990,6 +5037,8 @@ type GetAdminUsersResponse struct {
 		Aud   *string       `json:"aud,omitempty"`
 		Users *[]UserSchema `json:"users,omitempty"`
 	}
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequestResponse
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *UnauthorizedResponse
 	// JSON403 the response for an HTTP 403 `application/json` response
@@ -5003,6 +5052,11 @@ func (r GetAdminUsersResponse) GetJSON200() *struct {
 	Users *[]UserSchema `json:"users,omitempty"`
 } {
 	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetAdminUsersResponse) GetJSON400() *BadRequestResponse {
+	return r.JSON400
 }
 
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
@@ -6016,6 +6070,8 @@ func (c *ClientWithResponses) PutAdminSsoProvidersSsoProviderIdWithResponse(ctx 
 }
 
 // GetAdminUsersWithResponse Fetch a listing of users.
+//
+// Solomon fork: lists the users of one organization or project. It comes from the token, or from the query parameters when the token has none, as with a `service_role` token. Returns 400 when neither names one.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -7144,6 +7200,13 @@ func ParseGetAdminUsersResponse(rsp *http.Response) (*GetAdminUsersResponse, err
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequestResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest UnauthorizedResponse

@@ -50,13 +50,6 @@ func (p *OtpParams) Validate() error {
 	if err := validatePKCEParams(p.CodeChallengeMethod, p.CodeChallenge); err != nil {
 		return err
 	}
-	if p.OrganizationID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Organization ID is required")
-	}
-
-	if p.ProjectID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Project ID is required")
-	}
 	return nil
 }
 
@@ -68,13 +61,6 @@ func (p *SmsParams) Validate(config *conf.GlobalConfiguration) error {
 	}
 	if !sms_provider.IsValidMessageChannel(p.Channel, config) {
 		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, InvalidChannelError)
-	}
-	if p.OrganizationID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Organization ID is required")
-	}
-
-	if p.ProjectID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Project ID is required")
 	}
 	return nil
 }
@@ -93,6 +79,9 @@ func (a *API) Otp(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	if err := params.Validate(); err != nil {
+		return err
+	}
+	if err := resolveTenant(a.db.WithContext(r.Context()), &params.OrganizationID, &params.ProjectID); err != nil {
 		return err
 	}
 	if params.Data == nil {
@@ -142,10 +131,13 @@ func (a *API) SmsOtp(w http.ResponseWriter, r *http.Request) error {
 	if err := params.Validate(config); err != nil {
 		return err
 	}
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
+	}
 
 	var isNewUser bool
 	aud := a.requestAud(ctx, r)
-	user, err := models.FindUserByPhoneAndAudience(db, params.Phone, aud, params.OrganizationID, uuid.Nil)
+	user, err := models.FindUserByPhoneAndAudience(db, params.Phone, aud, params.OrganizationID, params.ProjectID)
 	if err != nil {
 		if models.IsNotFoundError(err) {
 			isNewUser = true
@@ -157,19 +149,25 @@ func (a *API) SmsOtp(w http.ResponseWriter, r *http.Request) error {
 		isNewUser = !user.IsPhoneConfirmed()
 	}
 	if isNewUser {
+		if user == nil {
+			if err := checkSelfSignup(params.OrganizationID); err != nil {
+				return err
+			}
+		}
 		// User either doesn't exist or hasn't completed the signup process.
-		// Sign them up with temporary password.
+		// Sign them up with temporary password. An unconfirmed user keeps their
+		// organization, so it is not sent.
 		password, err := password.Generate(64, 10, 1, false, true)
 		if err != nil {
 			return apierrors.NewInternalServerError("error creating user").WithInternalError(err)
 		}
 
 		signUpParams := &SignupParams{
-			Phone:          params.Phone,
-			Password:       password,
-			Data:           params.Data,
-			Channel:        params.Channel,
-			OrganizationID: params.OrganizationID,
+			Phone:     params.Phone,
+			Password:  password,
+			Data:      params.Data,
+			Channel:   params.Channel,
+			ProjectID: params.ProjectID,
 		}
 		newBodyContent, err := json.Marshal(signUpParams)
 		if err != nil {
@@ -190,6 +188,7 @@ func (a *API) SmsOtp(w http.ResponseWriter, r *http.Request) error {
 				Phone:          params.Phone,
 				Channel:        params.Channel,
 				OrganizationID: params.OrganizationID,
+				ProjectID:      params.ProjectID,
 			}
 			newBodyContent, err := json.Marshal(signUpParams)
 			if err != nil {
@@ -243,13 +242,13 @@ func (a *API) shouldCreateUser(r *http.Request, params *OtpParams) (bool, error)
 			if err != nil {
 				return false, err
 			}
-			_, err = models.FindUserByEmailAndAudience(db, params.Email, aud, params.OrganizationID, uuid.Nil)
+			_, err = models.FindUserByEmailAndAudience(db, params.Email, aud, params.OrganizationID, params.ProjectID)
 		} else if params.Phone != "" {
 			params.Phone, err = validatePhone(params.Phone)
 			if err != nil {
 				return false, err
 			}
-			_, err = models.FindUserByPhoneAndAudience(db, params.Phone, aud, params.OrganizationID, uuid.Nil)
+			_, err = models.FindUserByPhoneAndAudience(db, params.Phone, aud, params.OrganizationID, params.ProjectID)
 		}
 
 		if err != nil && models.IsNotFoundError(err) {

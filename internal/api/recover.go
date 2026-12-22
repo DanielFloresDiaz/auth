@@ -57,6 +57,9 @@ func (a *API) Recover(w http.ResponseWriter, r *http.Request) error {
 	var err error
 	aud := a.requestAud(ctx, r)
 
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
+	}
 	user, err = models.FindUserByEmailAndAudience(db, params.Email, aud, params.OrganizationID, params.ProjectID)
 	if err != nil {
 		if models.IsNotFoundError(err) {

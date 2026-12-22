@@ -46,8 +46,8 @@ func TestAnonymous(t *testing.T) {
 }
 
 func (ts *AnonymousTestSuite) SetupTest() {
-	// Initialize the database with project, organization, and admin user
-	ts.ProjectID, ts.OrganizationID, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
+	// People create accounts in the project alone, so OrganizationID stays empty
+	ts.ProjectID, _, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
 
 	// Create anonymous user
 	params := &SignupParams{
@@ -190,16 +190,16 @@ func (ts *AnonymousTestSuite) TestConvertAnonymousUserToPermanent() {
 			switch c.verificationType {
 			case mail.EmailChangeVerification:
 				require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{
-					"token_hash":      user.EmailChangeTokenNew,
-					"type":            c.verificationType,
-					"organization_id": c.body["organization_id"],
+					"token_hash": user.EmailChangeTokenNew,
+					"type":       c.verificationType,
+					"project_id": c.body["project_id"],
 				}))
 			case phoneChangeVerification:
 				require.NoError(ts.T(), json.NewEncoder(&buffer).Encode(map[string]interface{}{
-					"phone":           user.PhoneChange,
-					"token":           "000000",
-					"type":            c.verificationType,
-					"organization_id": c.body["organization_id"],
+					"phone":      user.PhoneChange,
+					"token":      "000000",
+					"type":       c.verificationType,
+					"project_id": c.body["project_id"],
 				}))
 			}
 

@@ -61,8 +61,7 @@ func (ts *SignupTestSuite) TestSignup() {
 		"data": map[string]interface{}{
 			"a": 1,
 		},
-		"organization_id": ts.OrganizationID.String(),
-		"project_id":      ts.ProjectID.String(),
+		"project_id": ts.ProjectID.String(),
 	}))
 
 	// Setup request
@@ -97,8 +96,7 @@ func (ts *SignupTestSuite) TestSignupTwice() {
 			"data": map[string]interface{}{
 				"a": 1,
 			},
-			"organization_id": ts.OrganizationID.String(),
-			"project_id":      ts.ProjectID.String(),
+			"project_id": ts.ProjectID.String(),
 		}))
 	}
 
@@ -113,7 +111,7 @@ func (ts *SignupTestSuite) TestSignupTwice() {
 	y := httptest.NewRecorder()
 
 	ts.API.handler.ServeHTTP(y, req)
-	u, err := models.FindUserByEmailAndAudience(ts.API.db, "test1@example.com", ts.Config.JWT.Aud, ts.OrganizationID, uuid.Nil)
+	u, err := models.FindUserByEmailAndAudience(ts.API.db, "test1@example.com", ts.Config.JWT.Aud, uuid.Nil, ts.ProjectID)
 	if err == nil {
 		require.NoError(ts.T(), u.Confirm(ts.API.db))
 	}
@@ -199,7 +197,6 @@ func (ts *SignupTestSuite) TestSignupTwiceResponse() {
 
 	for _, c := range cases {
 		ts.Run(c.desc, func() {
-			c.body["organization_id"] = ts.OrganizationID.String()
 			c.body["project_id"] = ts.ProjectID.String()
 
 			var buffer bytes.Buffer
@@ -225,8 +222,8 @@ func (ts *SignupTestSuite) TestSignupTwiceResponse() {
 			assert.Equal(ts.T(), c.expectedPhone, data["phone"])
 			assert.Empty(ts.T(), data["identities"])
 			assert.Equal(ts.T(), map[string]interface{}{}, data["user_metadata"])
-			// The tenant echoes the request; the existing account's role must not leak.
-			assert.Equal(ts.T(), ts.OrganizationID.String(), data["organization_id"])
+			// The project echoes the request; the existing account's organization and role must not leak.
+			assert.Nil(ts.T(), data["organization_id"])
 			assert.Equal(ts.T(), ts.ProjectID.String(), data["project_id"])
 			assert.Equal(ts.T(), "client", data["organization_role"])
 		})
@@ -306,10 +303,6 @@ type partialConfirmEnv struct {
 const (
 	partialConfirmEmail = "partial@example.com"
 	partialConfirmPhone = "15550001234"
-
-	// SmsOtp signs the user up and then calls itself with a new body. Remove
-	// these skips once that body carries project_id.
-	smsOtpAutoconfirmSkipReason = "SmsOtp does not forward project_id when SMS autoconfirm is on"
 )
 
 func setupPartialConfirm(t *testing.T) *partialConfirmEnv {
@@ -355,7 +348,9 @@ func (e *partialConfirmEnv) newUser(t *testing.T, emailConfirmed bool) *models.U
 }
 
 func (e *partialConfirmEnv) post(t *testing.T, path string, body map[string]interface{}) (int, map[string]interface{}) {
-	body["organization_id"] = e.organizationID.String()
+	if path != "/signup" { // refuses an organization
+		body["organization_id"] = e.organizationID.String()
+	}
 	body["project_id"] = e.projectID.String()
 
 	var buffer bytes.Buffer
@@ -504,9 +499,6 @@ func TestPartiallyConfirmedUserMissingIdentity(t *testing.T) {
 				for _, smsAutoconfirm := range []bool{false, true} {
 					desc := fmt.Sprintf("%s, email confirmed %v, mailer autoconfirm %v, sms autoconfirm %v", endpoint, emailConfirmed, mailerAutoconfirm, smsAutoconfirm)
 					t.Run(desc, func(t *testing.T) {
-						if endpoint == "/otp" && emailConfirmed && smsAutoconfirm {
-							t.Skip(smsOtpAutoconfirmSkipReason)
-						}
 						user := e.newUserMissingIdentity(t, emailConfirmed)
 						before := e.snapshot(t, user)
 						e.config.Mailer.Autoconfirm, e.config.Sms.Autoconfirm = mailerAutoconfirm, smsAutoconfirm

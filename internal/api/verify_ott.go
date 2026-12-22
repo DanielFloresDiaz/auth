@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofrs/uuid"
 	"github.com/supabase/auth/internal/api/apierrors"
 	"github.com/supabase/auth/internal/api/sms_provider"
 	mail "github.com/supabase/auth/internal/mailer"
@@ -96,9 +95,9 @@ func (a *API) findUserForTestOTP(conn *storage.Connection, params *VerifyParams,
 
 	switch params.Type {
 	case phoneChangeVerification:
-		user, err = models.FindUserByPhoneChangeAndAudience(conn, params.Phone, aud, params.OrganizationID, uuid.Nil)
+		user, err = models.FindUserByPhoneChangeAndAudience(conn, params.Phone, aud, params.OrganizationID, params.ProjectID)
 	case smsVerification:
-		user, err = models.FindUserByPhoneAndAudience(conn, params.Phone, aud, params.OrganizationID, uuid.Nil)
+		user, err = models.FindUserByPhoneAndAudience(conn, params.Phone, aud, params.OrganizationID, params.ProjectID)
 	default:
 		// The caller only routes phone types here, so in practice this should never happen.
 		return nil, apierrors.NewInternalServerError("Test OTP lookup called for non-phone verification type %q", params.Type)

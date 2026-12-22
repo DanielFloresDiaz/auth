@@ -222,7 +222,7 @@ func (ts *ExternalTestSuite) TestSignupExternalX_OAuthClientStateExpiry() {
 
 	for _, c := range cases {
 		ts.Run(c.desc, func() {
-			ts.ProjectID, ts.OrganizationID, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
+			ts.ProjectID, _, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
 			ts.Config.External.FlowStateExpiryDuration = c.expiry
 
 			tokenCount, userCount := 0, 0

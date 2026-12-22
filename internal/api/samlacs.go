@@ -360,14 +360,13 @@ func (a *API) handleSamlAcs(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	providerType := "sso:" + ssoProvider.ID.String()
-	organizationID := uuid.Nil
-	projectID := uuid.Nil
-	if flowState != nil {
-		if flowState.OrganizationID.Valid {
-			organizationID = flowState.OrganizationID.UUID
-		}
-		projectID = flowState.ProjectID
+	// The tenant comes from the flow state that /sso creates. An SSO provider has
+	// no tenant of its own, so a login started by the IdP cannot be placed.
+	if flowState == nil {
+		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "SAML login must be started from the application, not from the identity provider")
 	}
+	organizationID := flowState.OrganizationID.UUID
+	projectID := flowState.ProjectID
 	if err := a.triggerBeforeUserCreatedExternal(
 		r, db, &userProvidedData, providerType, false, organizationID, projectID); err != nil {
 		return err

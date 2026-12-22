@@ -90,8 +90,8 @@ func (p *VerifyParams) Validate(r *http.Request, a *API) error {
 			}
 		}
 
-		if p.OrganizationID == uuid.Nil {
-			return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Organization ID is required")
+		if err := resolveTenant(a.db.WithContext(r.Context()), &p.OrganizationID, &p.ProjectID); err != nil {
+			return err
 		}
 	default:
 		return nil

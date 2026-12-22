@@ -41,6 +41,7 @@ type GenerateLinkParams struct {
 	Data           map[string]interface{} `json:"data"`
 	RedirectTo     string                 `json:"redirect_to"`
 	OrganizationID uuid.UUID              `json:"organization_id"`
+	ProjectID      uuid.UUID              `json:"project_id"`
 }
 
 type GenerateLinkResponse struct {
@@ -70,8 +71,8 @@ func (a *API) adminGenerateLink(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	if params.OrganizationID == uuid.Nil {
-		return apierrors.NewBadRequestError(apierrors.ErrorCodeValidationFailed, "Organization ID is required")
+	if err := resolveTenant(db, &params.OrganizationID, &params.ProjectID); err != nil {
+		return err
 	}
 
 	referrer := utilities.GetReferrer(r, config)
@@ -80,7 +81,10 @@ func (a *API) adminGenerateLink(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	aud := a.requestAud(ctx, r)
-	user, err := models.FindUserByEmailAndAudience(db, params.Email, aud, params.OrganizationID, uuid.Nil)
+	user, err := models.FindUserByEmailAndAudience(db, params.Email, aud, uuid.Nil, params.ProjectID)
+	if err == nil && inOtherOrganization(user, params.OrganizationID) {
+		return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeEmailExists, DuplicateEmailMsg)
+	}
 	if err != nil {
 		if models.IsNotFoundError(err) {
 			switch params.Type {
@@ -116,11 +120,13 @@ func (a *API) adminGenerateLink(w http.ResponseWriter, r *http.Request) error {
 	switch {
 	case params.Type == mail.SignupVerification && user == nil:
 		signupParams := &SignupParams{
-			Email:    params.Email,
-			Password: params.Password,
-			Data:     params.Data,
-			Provider: EmailProvider,
-			Aud:      aud,
+			Email:          params.Email,
+			Password:       params.Password,
+			Data:           params.Data,
+			Provider:       EmailProvider,
+			Aud:            aud,
+			OrganizationID: params.OrganizationID,
+			ProjectID:      params.ProjectID,
 		}
 
 		if err := a.validateSignupParams(ctx, signupParams); err != nil {
@@ -137,10 +143,12 @@ func (a *API) adminGenerateLink(w http.ResponseWriter, r *http.Request) error {
 
 	case params.Type == mail.InviteVerification && user == nil:
 		signupParams := &SignupParams{
-			Email:    params.Email,
-			Data:     params.Data,
-			Provider: EmailProvider,
-			Aud:      aud,
+			Email:          params.Email,
+			Data:           params.Data,
+			Provider:       EmailProvider,
+			Aud:            aud,
+			OrganizationID: params.OrganizationID,
+			ProjectID:      params.ProjectID,
 		}
 
 		inviteUser, err = signupParams.ToUserModel(false /* <- isSSOUser */)
@@ -258,7 +266,7 @@ func (a *API) adminGenerateLink(w http.ResponseWriter, r *http.Request) error {
 			if terr != nil {
 				return terr
 			}
-			if duplicateUser, terr := models.IsDuplicatedEmail(tx, params.NewEmail, user.Aud, user, config.Experimental.ProviderLinkingDomains, params.OrganizationID, uuid.Nil); terr != nil {
+			if duplicateUser, terr := models.IsDuplicatedEmail(tx, params.NewEmail, user.Aud, user, config.Experimental.ProviderLinkingDomains, uuid.Nil, user.ProjectID); terr != nil {
 				return apierrors.NewInternalServerError("Database error checking email").WithInternalError(terr)
 			} else if duplicateUser != nil {
 				return apierrors.NewUnprocessableEntityError(apierrors.ErrorCodeEmailExists, DuplicateEmailMsg)

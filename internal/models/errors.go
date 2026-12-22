@@ -1,6 +1,11 @@
 package models
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/jackc/pgconn"
+	"github.com/jackc/pgerrcode"
+)
 
 // sentinel error for all not found errors.
 var errNotFound = errors.New("not found")
@@ -149,6 +154,13 @@ func (e FlowStateNotFoundError) Is(target error) bool {
 
 func IsUniqueConstraintViolatedError(err error) bool {
 	return errors.Is(err, errUniqueConstraintViolated)
+}
+
+// IsForeignKeyViolatedError reports whether err is a violation of the named
+// foreign key.
+func IsForeignKeyViolatedError(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgerrcode.ForeignKeyViolation && pgErr.ConstraintName == constraint
 }
 
 type UserEmailUniqueConflictError struct{}

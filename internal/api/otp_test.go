@@ -42,7 +42,8 @@ func TestOtp(t *testing.T) {
 }
 
 func (ts *OtpTestSuite) SetupTest() {
-	ts.ProjectID, ts.OrganizationID, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
+	// People create accounts in the project alone, so OrganizationID stays empty
+	ts.ProjectID, _, _ = InitializeTestDatabase(ts.T(), ts.API, ts.Config)
 }
 
 func (ts *OtpTestSuite) TestOtpPKCE() {
@@ -302,7 +303,7 @@ func (ts *OtpTestSuite) TestSubsequentOtp() {
 	ts.API.handler.ServeHTTP(w, req)
 
 	require.Equal(ts.T(), http.StatusOK, w.Code)
-	newUser, err := models.FindUserByEmailAndAudience(ts.API.db, userEmail, ts.Config.JWT.Aud, ts.OrganizationID, uuid.Nil)
+	newUser, err := models.FindUserByEmailAndAudience(ts.API.db, userEmail, ts.Config.JWT.Aud, ts.OrganizationID, ts.ProjectID)
 	require.NoError(ts.T(), err)
 	require.NotEmpty(ts.T(), newUser.ConfirmationToken)
 	require.NotEmpty(ts.T(), newUser.ConfirmationSentAt)
@@ -327,7 +328,7 @@ func (ts *OtpTestSuite) TestSubsequentOtp() {
 
 	require.Equal(ts.T(), http.StatusOK, w.Code)
 
-	user, err := models.FindUserByEmailAndAudience(ts.API.db, userEmail, ts.Config.JWT.Aud, ts.OrganizationID, uuid.Nil)
+	user, err := models.FindUserByEmailAndAudience(ts.API.db, userEmail, ts.Config.JWT.Aud, ts.OrganizationID, ts.ProjectID)
 	require.NoError(ts.T(), err)
 	require.NotEmpty(ts.T(), user.ConfirmationToken)
 	require.NotEmpty(ts.T(), user.ConfirmationSentAt)
@@ -482,9 +483,6 @@ func TestOtpPartiallyConfirmedUser(t *testing.T) {
 			for _, smsAutoconfirm := range []bool{false, true} {
 				desc := fmt.Sprintf("email confirmed %v, mailer autoconfirm %v, sms autoconfirm %v", emailConfirmed, mailerAutoconfirm, smsAutoconfirm)
 				t.Run(desc, func(t *testing.T) {
-					if emailConfirmed && smsAutoconfirm {
-						t.Skip(smsOtpAutoconfirmSkipReason)
-					}
 					user := e.newUser(t, emailConfirmed)
 					e.config.Mailer.Autoconfirm, e.config.Sms.Autoconfirm = mailerAutoconfirm, smsAutoconfirm
 					defer func() { e.config.Mailer.Autoconfirm, e.config.Sms.Autoconfirm = false, false }()
