@@ -50,7 +50,6 @@
 
     </createProcedure>
     <rollback>
-        DROP FUNCTION update_updated_at_column();
         DROP TRIGGER trigger_update_timestamp ON "auth".users;
         DROP TRIGGER trigger_update_timestamp ON "auth".api_keys;
         DROP TRIGGER trigger_update_timestamp ON "auth".projects;
@@ -74,7 +73,7 @@
         DROP TRIGGER trigger_update_timestamp ON "auth".saml_relay_states;
         DROP TRIGGER trigger_update_timestamp ON "auth".flow_state;
         DROP TRIGGER trigger_update_timestamp ON "auth".one_time_tokens;
-
+        DROP FUNCTION update_updated_at_column();
     </rollback>
 </changeSet>
 
@@ -121,13 +120,13 @@
         CREATE OR REPLACE FUNCTION prevent_change_organization_project()
         RETURNS TRIGGER AS $$
         BEGIN
-            -- If organization_id is already set and the new organization_id is different from the old one, raise an exception
-            IF OLD.organization_id IS NOT NULL AND NEW.organization_id != OLD.organization_id THEN
+            -- If organization_id is already set and the new organization_id is different from the old one (or NULL), raise an exception
+            IF OLD.organization_id IS NOT NULL AND NEW.organization_id IS DISTINCT FROM OLD.organization_id THEN
                 RAISE EXCEPTION 'organization_id cannot be changed, it is immutable';
             END IF;
 
-            -- If project_id is already set and the new project_id is different from the old one, raise an exception
-            IF OLD.project_id IS NOT NULL AND NEW.project_id != OLD.project_id THEN
+            -- If project_id is already set and the new project_id is different from the old one (or NULL), raise an exception
+            IF OLD.project_id IS NOT NULL AND NEW.project_id IS DISTINCT FROM OLD.project_id THEN
                 RAISE EXCEPTION 'project_id cannot be changed, it is immutable';
             END IF;
             RETURN NEW;
@@ -186,16 +185,16 @@
         CREATE OR REPLACE TRIGGER prevent_organization_project_null BEFORE INSERT OR UPDATE ON "auth"."flow_state" FOR EACH ROW EXECUTE FUNCTION prevent_organization_project_null();
     </createProcedure>
     <rollback>
-        DROP FUNCTION prevent_change_organization_project();
-        DROP FUNCTION prevent_set_project_id();
-        DROP FUNCTION update_organization_role();
-        DROP FUNCTION prevent_organization_project_null();
         DROP TRIGGER prevent_change_organization_project ON "auth"."users";
         DROP TRIGGER prevent_change_organization_project ON "auth"."flow_state";
         DROP TRIGGER prevent_set_project_id ON "auth"."users";
         DROP TRIGGER update_organization_role ON "auth"."users";
         DROP TRIGGER prevent_organization_project_null ON "auth"."users";
         DROP TRIGGER prevent_organization_project_null ON "auth"."flow_state";
+        DROP FUNCTION prevent_change_organization_project();
+        DROP FUNCTION prevent_set_project_id();
+        DROP FUNCTION update_organization_role();
+        DROP FUNCTION prevent_organization_project_null();
     </rollback>
 </changeSet>
 
@@ -222,8 +221,8 @@
         CREATE OR REPLACE TRIGGER prevent_admin_fkey_change BEFORE UPDATE ON "auth"."organizations" FOR EACH ROW EXECUTE FUNCTION prevent_admin_fkey_change();
     </createProcedure>
     <rollback>
-        DROP FUNCTION prevent_admin_fkey_change();
         DROP TRIGGER prevent_admin_fkey_change ON "auth"."organizations";
+        DROP FUNCTION prevent_admin_fkey_change();
     </rollback>
 </changeSet>
 
@@ -252,9 +251,8 @@
         CREATE OR REPLACE TRIGGER prevent_change_organization_project BEFORE UPDATE ON "auth"."identities" FOR EACH ROW EXECUTE FUNCTION prevent_set_both_organization_and_project();
     </createProcedure>
     <rollback>
-        DROP FUNCTION prevent_set_both_organization_and_project();
-        DROP TRIGGER prevent_set_both_organization_and_project ON "auth"."identities";
         DROP TRIGGER prevent_change_organization_project ON "auth"."identities";
+        DROP FUNCTION prevent_set_both_organization_and_project();
     </rollback>
 </changeSet>
 
@@ -287,10 +285,10 @@
         CREATE OR REPLACE TRIGGER trigger_set_uuid BEFORE INSERT ON "auth"."organizations" FOR EACH ROW EXECUTE FUNCTION set_uuid();
     </createProcedure>
     <rollback>
-        DROP FUNCTION set_uuid();
         DROP TRIGGER trigger_set_uuid ON "auth"."api_keys";
         DROP TRIGGER trigger_set_uuid ON "auth"."projects";
         DROP TRIGGER trigger_set_uuid ON "auth"."organizations";
+        DROP FUNCTION set_uuid();
     </rollback>
 </changeSet>
 
@@ -304,9 +302,32 @@
         CREATE OR REPLACE TRIGGER prevent_organization_project_null BEFORE INSERT OR UPDATE ON "auth"."identities" FOR EACH ROW EXECUTE FUNCTION prevent_organization_project_null();
     </createProcedure>
     <rollback>
+        <sql splitStatements="false">
         DROP TRIGGER prevent_change_organization_project ON "auth"."identities";
         DROP TRIGGER prevent_set_project_id ON "auth"."identities";
         DROP TRIGGER prevent_organization_project_null ON "auth"."identities";
+
+        -- Restore what this changeset dropped (created in solomon.auth.identities)
+        CREATE OR REPLACE FUNCTION prevent_set_both_organization_and_project()
+        RETURNS TRIGGER AS $$
+        BEGIN
+            IF NEW.organization_id IS NOT NULL AND NEW.project_id IS NOT NULL THEN
+                RAISE EXCEPTION 'Cannot set both organization_id and project_id';
+            END IF;
+
+            IF OLD.organization_id IS NOT NULL AND NEW.project_id IS NOT NULL THEN
+                RAISE EXCEPTION 'Cannot set both organization_id and project_id. Organization_id is already set';
+            END IF;
+
+            IF OLD.project_id IS NOT NULL AND NEW.organization_id IS NOT NULL THEN
+                RAISE EXCEPTION 'Cannot set both organization_id and project_id. Project_id is already set';
+            END IF;
+            RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+
+        CREATE OR REPLACE TRIGGER prevent_change_organization_project BEFORE UPDATE ON "auth"."identities" FOR EACH ROW EXECUTE FUNCTION prevent_set_both_organization_and_project();
+        </sql>
     </rollback>
 </changeSet>
 

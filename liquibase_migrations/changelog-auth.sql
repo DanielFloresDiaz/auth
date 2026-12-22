@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS "auth".organizations (
 	updated_at timestamptz DEFAULT current_timestamp,
 	CONSTRAINT organizations_project_id_fkey FOREIGN KEY (project_id) REFERENCES "auth".projects(id) ON DELETE CASCADE,
 	CONSTRAINT organizations_admin_id_fkey FOREIGN KEY (admin_id) REFERENCES "auth".users(id),
-	CONSTRAINT organizations_pkey PRIMARY KEY (id)
+	CONSTRAINT organizations_pkey PRIMARY KEY (id),
+	CONSTRAINT organizations_id_project_id_unique UNIQUE (id, project_id)
 );
 --rollback DROP TABLE "auth".organizations;
 
@@ -65,7 +66,7 @@ CREATE TABLE IF NOT EXISTS "auth".organizations_config (
 	client_tier_model "public".tier_models NOT NULL DEFAULT 'low',
 	client_tier_time "public".tier_times NOT NULL DEFAULT 'low',
 	client_tier_usage "public".tier_usages NOT NULL DEFAULT 'low',
-	commission real NOT NULL DEFAULT 0,
+	commission numeric NOT NULL DEFAULT 0,
 	disable_cached_tokens boolean NOT NULL DEFAULT false,
 	created_at timestamptz DEFAULT current_timestamp,
 	updated_at timestamptz DEFAULT current_timestamp,
@@ -165,32 +166,12 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_project_id_fkey') THEN
         ALTER TABLE "auth".users ADD CONSTRAINT users_project_id_fkey FOREIGN KEY (project_id) REFERENCES "auth".projects (id) ON DELETE CASCADE;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_organization_id_fkey') THEN
-        ALTER TABLE "auth".users ADD CONSTRAINT users_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES "auth".organizations (id) ON DELETE CASCADE;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_email_organization_id_unique') THEN
-        ALTER TABLE "auth".users ADD CONSTRAINT users_email_organization_id_unique UNIQUE (email, organization_id);
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_email_project_id_unique') THEN
-        ALTER TABLE "auth".users ADD CONSTRAINT users_email_project_id_unique UNIQUE (email, project_id);
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_phone_organization_id_unique') THEN
-        ALTER TABLE "auth".users ADD CONSTRAINT users_phone_organization_id_unique UNIQUE (phone, organization_id);
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_phone_project_id_unique') THEN
-        ALTER TABLE "auth".users ADD CONSTRAINT users_phone_project_id_unique UNIQUE (phone, project_id);
+    -- the organization of a user must belong to the project of the user
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_organization_id_project_id_fkey') THEN
+        ALTER TABLE "auth".users ADD CONSTRAINT users_organization_id_project_id_fkey FOREIGN KEY (organization_id, project_id) REFERENCES "auth".organizations (id, project_id) ON DELETE CASCADE;
     END IF;
 END $$;
---rollback ALTER TABLE "auth".users
---rollback DROP COLUMN organization_id
---rollback DROP COLUMN project_id
---rollback DROP COLUMN organization_role
---rollback DROP CONSTRAINT users_project_id_fkey
---rollback DROP CONSTRAINT users_organization_id_fkey
---rollback DROP CONSTRAINT users_email_organization_id_unique
---rollback DROP CONSTRAINT users_email_project_id_unique
---rollback DROP CONSTRAINT users_phone_organization_id_unique
---rollback DROP CONSTRAINT users_phone_project_id_unique
+--rollback ALTER TABLE "auth".users DROP COLUMN IF EXISTS organization_id, DROP COLUMN IF EXISTS project_id, DROP COLUMN IF EXISTS organization_role;
 
 --changeset solomon.auth:15 labels:auth context:auth splitStatements:false
 --comment: alter table auth.flow_state
@@ -199,17 +180,13 @@ ALTER TABLE "auth".flow_state ADD COLUMN IF NOT EXISTS project_id uuid NOT NULL;
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'flow_state_organization_id_fkey') THEN
-        ALTER TABLE "auth".flow_state ADD CONSTRAINT flow_state_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES "auth".organizations (id);
+        ALTER TABLE "auth".flow_state ADD CONSTRAINT flow_state_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES "auth".organizations (id) ON DELETE CASCADE;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'flow_state_project_id_fkey') THEN
-        ALTER TABLE "auth".flow_state ADD CONSTRAINT flow_state_project_id_fkey FOREIGN KEY (project_id) REFERENCES "auth".projects (id);
+        ALTER TABLE "auth".flow_state ADD CONSTRAINT flow_state_project_id_fkey FOREIGN KEY (project_id) REFERENCES "auth".projects (id) ON DELETE CASCADE;
     END IF;
 END $$;
---rollback ALTER TABLE "auth".flow_state
---rollback DROP COLUMN organization_id
---rollback DROP COLUMN project_id
---rollback DROP CONSTRAINT flow_state_organization_id_fkey
---rollback DROP CONSTRAINT flow_state_project_id_fkey
+--rollback ALTER TABLE "auth".flow_state DROP COLUMN IF EXISTS organization_id, DROP COLUMN IF EXISTS project_id;
 
 --changeset solomon.auth:16 labels:auth context:auth splitStatements:false
 --comment: alter table auth.identitites
@@ -224,47 +201,7 @@ BEGIN
         ALTER TABLE "auth".identities ADD CONSTRAINT identities_project_id_fkey FOREIGN KEY (project_id) REFERENCES "auth".projects (id) ON DELETE CASCADE;
     END IF;
 END $$;
---rollback ALTER TABLE "auth".identities
---rollback DROP COLUMN organization_id
---rollback DROP COLUMN project_id
---rollback DROP CONSTRAINT identities_organization_id_fkey
---rollback DROP CONSTRAINT identities_project_id_fkey
---rollback DROP TRIGGER prevent_set_both_organization_and_project
-
---changeset solomon.auth:18 labels:auth context:auth
---comment: Drop unique constraint for users
-ALTER TABLE "auth".users DROP CONSTRAINT IF EXISTS users_email_organization_id_unique;
-ALTER TABLE "auth".users DROP CONSTRAINT IF EXISTS users_email_project_id_unique;
-ALTER TABLE "auth".users DROP CONSTRAINT IF EXISTS users_phone_organization_id_unique;
-ALTER TABLE "auth".users DROP CONSTRAINT IF EXISTS users_phone_project_id_unique;
---rollback ALTER TABLE "auth".users ADD CONSTRAINT users_email_organization_id_unique UNIQUE (email, organization_id);
---rollback ALTER TABLE "auth".users ADD CONSTRAINT users_email_project_id_unique UNIQUE (email, project_id);
---rollback ALTER TABLE "auth".users ADD CONSTRAINT users_phone_organization_id_unique UNIQUE (phone, organization_id);
---rollback ALTER TABLE "auth".users ADD CONSTRAINT users_phone_project_id_unique UNIQUE (phone, project_id);
-
---changeset solomon.auth:19 labels:auth context:auth splitStatements:false
---comment: Add uniqueness constraint for users -> email, project_id, organization_id and phone, project_id, organization_id
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_email_project_id_org_unique') THEN
-        ALTER TABLE "auth".users ADD CONSTRAINT users_email_project_id_org_unique UNIQUE (email, project_id, organization_id);
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_phone_project_id_org_unique') THEN
-        ALTER TABLE "auth".users ADD CONSTRAINT users_phone_project_id_org_unique UNIQUE (phone, project_id, organization_id);
-    END IF;
-END $$;
---rollback ALTER TABLE "auth".users DROP CONSTRAINT IF EXISTS users_email_project_id_org_unique;
---rollback ALTER TABLE "auth".users DROP CONSTRAINT IF EXISTS users_phone_project_id_org_unique;
-
---changeset solomon.auth:20 labels:auth context:auth
---comment: Add uniqueness constraint for users with NULL organization_id and same email, project_id and phone, project_id
-CREATE UNIQUE INDEX IF NOT EXISTS users_email_project_id_org_null_unique 
-ON "auth".users (email, project_id) 
-WHERE organization_id IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS users_phone_project_id_org_null_unique
-ON "auth".users (phone, project_id)
-WHERE organization_id IS NULL;
---rollback DROP INDEX IF EXISTS "auth".users_email_project_id_org_null_unique;
+--rollback ALTER TABLE "auth".identities DROP COLUMN IF EXISTS organization_id, DROP COLUMN IF EXISTS project_id;
 
 --changeset solomon.auth:21 labels:auth context:auth
 --comment: Replace global identities unique constraint with project-scoped one to allow the same external identity to sign in to multiple projects
@@ -279,7 +216,7 @@ CREATE TABLE IF NOT EXISTS "auth".organizations_periodic_limit (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id uuid NOT NULL,
     subscription_kind "auth".subscription_kind NOT NULL DEFAULT 'prepaid',
-    amount real NOT NULL CHECK (amount > 0),
+    amount numeric NOT NULL CHECK (amount > 0),
     period_interval "auth".period_interval NOT NULL DEFAULT 'monthly',
     period_start timestamptz NOT NULL,
     status "auth".spend_limit_status NOT NULL DEFAULT 'non_active',
@@ -299,7 +236,7 @@ CREATE INDEX IF NOT EXISTS organizations_periodic_limit_organization_id_idx
 CREATE TABLE IF NOT EXISTS "auth".organizations_spend_credits (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id uuid NOT NULL UNIQUE,
-    amount real NOT NULL CHECK (amount >= 0),
+    amount numeric NOT NULL CHECK (amount >= 0),
     expires_at timestamptz NOT NULL,
     status "auth".credit_status NOT NULL DEFAULT 'active',
     last_added_at timestamptz NOT NULL DEFAULT current_timestamp,
@@ -321,7 +258,7 @@ WHERE period_start IS NOT NULL;
 --comment: create organizations_credits_spent table
 CREATE TABLE IF NOT EXISTS "auth".organizations_credits_spent (
     organization_id uuid PRIMARY KEY,
-    amount_spent real NOT NULL DEFAULT 0,
+    amount_spent numeric NOT NULL DEFAULT 0,
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT organizations_credits_spent_organization_id_fkey
@@ -336,7 +273,7 @@ CREATE TABLE IF NOT EXISTS "auth".organizations_periodic_spent (
     organization_id uuid NOT NULL,
     subscription_kind "auth".subscription_kind NOT NULL,
     period tstzrange NOT NULL,
-    amount_spent real NOT NULL DEFAULT 0,
+    amount_spent numeric NOT NULL DEFAULT 0,
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT organizations_periodic_spent_organization_id_fkey
@@ -483,7 +420,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS "auth".organizations_credit_auto_buyout (
     organization_id uuid PRIMARY KEY,
     enabled boolean NOT NULL DEFAULT false,
-    threshold real NOT NULL DEFAULT 10 CHECK (threshold >= 10),
+    threshold numeric NOT NULL DEFAULT 10 CHECK (threshold >= 10),
     credits integer NOT NULL CHECK (credits >= 5 AND credits % 5 = 0),
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
@@ -532,10 +469,10 @@ CREATE TABLE IF NOT EXISTS "auth".api_key_spend_limits (
     api_key_id uuid PRIMARY KEY,
     organization_id uuid NOT NULL,
     project_id uuid NOT NULL,
-    periodic_amount real NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
+    periodic_amount numeric NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
     period_interval "auth".spend_limit_interval NULL,
     period_start timestamptz NULL,
-    total_amount real NULL CHECK (total_amount IS NULL OR total_amount >= 0),
+    total_amount numeric NULL CHECK (total_amount IS NULL OR total_amount >= 0),
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT api_key_spend_limits_api_key_id_fkey
@@ -560,7 +497,7 @@ CREATE TABLE IF NOT EXISTS "auth".api_key_periodic_spent (
     api_key_id uuid NOT NULL,
     organization_id uuid NOT NULL,
     period tstzrange NOT NULL,
-    amount_spent real NOT NULL DEFAULT 0,
+    amount_spent numeric NOT NULL DEFAULT 0,
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT api_key_periodic_spent_api_key_id_fkey
@@ -576,7 +513,7 @@ CREATE INDEX IF NOT EXISTS api_key_periodic_spent_org_idx
 CREATE TABLE IF NOT EXISTS "auth".api_key_total_spent (
     api_key_id uuid PRIMARY KEY,
     organization_id uuid NOT NULL,
-    amount_spent real NOT NULL DEFAULT 0,
+    amount_spent numeric NOT NULL DEFAULT 0,
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT api_key_total_spent_api_key_id_fkey
@@ -590,10 +527,10 @@ CREATE INDEX IF NOT EXISTS api_key_total_spent_org_idx
 CREATE TABLE IF NOT EXISTS "auth".organization_client_spend_limits (
     organization_id uuid PRIMARY KEY,
     project_id uuid NOT NULL,
-    periodic_amount real NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
+    periodic_amount numeric NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
     period_interval "auth".spend_limit_interval NULL,
     period_start timestamptz NULL,
-    total_amount real NULL CHECK (total_amount IS NULL OR total_amount >= 0),
+    total_amount numeric NULL CHECK (total_amount IS NULL OR total_amount >= 0),
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT organization_client_spend_limits_organization_id_fkey
@@ -615,10 +552,10 @@ CREATE TABLE IF NOT EXISTS "auth".user_spend_limits (
     user_id uuid PRIMARY KEY,
     organization_id uuid NOT NULL,
     project_id uuid NOT NULL,
-    periodic_amount real NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
+    periodic_amount numeric NULL CHECK (periodic_amount IS NULL OR periodic_amount >= 0),
     period_interval "auth".spend_limit_interval NULL,
     period_start timestamptz NULL,
-    total_amount real NULL CHECK (total_amount IS NULL OR total_amount >= 0),
+    total_amount numeric NULL CHECK (total_amount IS NULL OR total_amount >= 0),
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT user_spend_limits_user_id_fkey
@@ -641,7 +578,7 @@ CREATE TABLE IF NOT EXISTS "auth".user_periodic_spent (
     user_id uuid NOT NULL,
     organization_id uuid NOT NULL,
     period tstzrange NOT NULL,
-    amount_spent real NOT NULL DEFAULT 0,
+    amount_spent numeric NOT NULL DEFAULT 0,
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT user_periodic_spent_user_id_fkey
@@ -657,7 +594,7 @@ CREATE INDEX IF NOT EXISTS user_periodic_spent_org_idx
 CREATE TABLE IF NOT EXISTS "auth".user_total_spent (
     user_id uuid PRIMARY KEY,
     organization_id uuid NOT NULL,
-    amount_spent real NOT NULL DEFAULT 0,
+    amount_spent numeric NOT NULL DEFAULT 0,
     created_at timestamptz DEFAULT current_timestamp,
     updated_at timestamptz DEFAULT current_timestamp,
     CONSTRAINT user_total_spent_user_id_fkey

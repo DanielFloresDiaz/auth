@@ -61,10 +61,11 @@ CREATE INDEX IF NOT EXISTS identities_project_id_index ON "auth".identities (pro
 --rollback DROP INDEX "auth".identities_project_id_index;
 
 --changeset solomon.auth-index:14 labels:auth context:auth
---comment: create unique index on users email, organization_id, project_id
-CREATE UNIQUE INDEX IF NOT EXISTS users_email_partial_key ON "auth".users (email, organization_id, project_id) WHERE (is_sso_user = false);
-COMMENT ON INDEX "auth".users_email_partial_key IS 'auth: a partial unique index that applies only when is_sso_user is false';
---rollback DROP INDEX "auth".users_email_partial_key;
+--comment: one account per email and per phone in each project, SSO users excepted
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_project_unique ON "auth".users (lower(email), project_id) WHERE (is_sso_user = false);
+CREATE UNIQUE INDEX IF NOT EXISTS users_phone_project_unique ON "auth".users (phone, project_id) WHERE (is_sso_user = false);
+--rollback DROP INDEX "auth".users_phone_project_unique;
+--rollback DROP INDEX "auth".users_email_project_unique;
 
 --changeset solomon.auth-index:15 labels:auth context:auth
 --comment: look up credit buyout requests by organization, newest first
