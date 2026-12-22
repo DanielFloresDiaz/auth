@@ -465,23 +465,22 @@ func NewAPIWithVersion(globalConfig *conf.GlobalConfiguration, db *storage.Conne
 					})
 				})
 
-			})
+				// Admin only oauth client management endpoints
+				r.Route("/oauth", func(r *router) {
+					r.Use(api.requireOAuthServerEnabled)
+					r.Route("/clients", func(r *router) {
+						// Manual client registration
+						r.Post("/", api.oauthServer.AdminOAuthServerClientRegister)
 
-			// Admin only oauth client management endpoints
-			r.Route("/oauth", func(r *router) {
-				r.Use(api.requireOAuthServerEnabled)
-				r.Route("/clients", func(r *router) {
-					// Manual client registration
-					r.Post("/", api.oauthServer.AdminOAuthServerClientRegister)
+						r.Get("/", api.oauthServer.OAuthServerClientList)
 
-					r.Get("/", api.oauthServer.OAuthServerClientList)
-
-					r.Route("/{client_id}", func(r *router) {
-						r.Use(api.oauthServer.LoadOAuthServerClient)
-						r.Get("/", api.oauthServer.OAuthServerClientGet)
-						r.Put("/", api.oauthServer.OAuthServerClientUpdate)
-						r.Delete("/", api.oauthServer.OAuthServerClientDelete)
-						r.Post("/regenerate_secret", api.oauthServer.OAuthServerClientRegenerateSecret)
+						r.Route("/{client_id}", func(r *router) {
+							r.Use(api.oauthServer.LoadOAuthServerClient)
+							r.Get("/", api.oauthServer.OAuthServerClientGet)
+							r.Put("/", api.oauthServer.OAuthServerClientUpdate)
+							r.Delete("/", api.oauthServer.OAuthServerClientDelete)
+							r.Post("/regenerate_secret", api.oauthServer.OAuthServerClientRegenerateSecret)
+						})
 					})
 				})
 			})
@@ -517,7 +516,7 @@ func NewAPIWithVersion(globalConfig *conf.GlobalConfiguration, db *storage.Conne
 	})
 
 	corsOptions := cors.Options{
-		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete},
+		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete},
 		AllowedHeaders:   globalConfig.CORS.AllAllowedHeaders([]string{"Accept", "Authorization", "Content-Type", "X-Client-IP", "X-Client-Info", audHeaderName, useCookieHeader, APIVersionHeaderName, "apikey"}),
 		ExposedHeaders:   []string{"X-Total-Count", "Link", APIVersionHeaderName},
 		AllowCredentials: true,
