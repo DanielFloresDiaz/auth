@@ -57,3 +57,27 @@ done
 gcloud projects add-iam-policy-binding $PROJECT_ID \
   --role=roles/cloudsql.client \
   --member="principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$PROJECT_ID.svc.id.goog/subject/ns/$NAMESPACE/sa/$KSA_NAME"
+
+# Bind secrets and Cloud SQL access for CD Liquibase migration Job SA
+MIGRATE_KSA_NAME=liquibase-migrate-sa
+for SECRET_NAME in "POSTGRES_PASSWORD" "AUTH_DB_ADMIN_PASSWORD"; do
+  echo "Binding secret $SECRET_NAME to $MIGRATE_KSA_NAME"
+  gcloud secrets add-iam-policy-binding $SECRET_NAME \
+    --project=$PROJECT_ID \
+    --role=roles/secretmanager.secretAccessor \
+    --member="principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$PROJECT_ID.svc.id.goog/subject/ns/$NAMESPACE/sa/$MIGRATE_KSA_NAME"
+done
+gcloud projects add-iam-policy-binding $PROJECT_ID \
+  --role=roles/cloudsql.client \
+  --member="principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$PROJECT_ID.svc.id.goog/subject/ns/$NAMESPACE/sa/$MIGRATE_KSA_NAME"
+
+# Bind read-only secret and Cloud SQL access for CI Liquibase diff Job SA
+DIFF_KSA_NAME=liquibase-diff-sa
+echo "Binding secret LIQUIBASE_RO_PASSWORD to $DIFF_KSA_NAME"
+gcloud secrets add-iam-policy-binding LIQUIBASE_RO_PASSWORD \
+  --project=$PROJECT_ID \
+  --role=roles/secretmanager.secretAccessor \
+  --member="principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$PROJECT_ID.svc.id.goog/subject/ns/$NAMESPACE/sa/$DIFF_KSA_NAME"
+gcloud projects add-iam-policy-binding $PROJECT_ID \
+  --role=roles/cloudsql.client \
+  --member="principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$PROJECT_ID.svc.id.goog/subject/ns/$NAMESPACE/sa/$DIFF_KSA_NAME"

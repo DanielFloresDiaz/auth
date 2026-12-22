@@ -1,0 +1,160 @@
+name: DB Diff (Prod)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - 'liquibase_migrations/**'
+      - 'migrations/**'
+      - 'hack/init_users.sql'
+  workflow_dispatch:
+    inputs:
+      target_db:
+        description: 'Target Cloud SQL database to diff against'
+        required: false
+        default: 'postgres_auth'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+jobs:
+  db-diff:
+    if: |
+      vars.RUN_DB_DIFF == 'true' &&
+      (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NAMESPACE: solomon
+      TARGET_DB: ${{ inputs.target_db || 'postgres_auth' }}
+      JOB_NAME: auth-db-diff-${{ github.run_id }}-${{ github.run_attempt }}
+      CONFIGMAP_NAME: auth-db-diff-cm-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      - name: Install gke-gcloud-auth-plugin
+        run: |
+          gcloud components install gke-gcloud-auth-plugin
+          echo 'export USE_GKE_GCLOUD_AUTH_PLUGIN=True' >> $GITHUB_ENV
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: 'latest'
+
+      - name: Configure kubectl
+        run: |
+          gcloud container clusters get-credentials ${{ secrets.GKE_CLUSTER_NAME }} \
+            --region ${{ secrets.GKE_CLUSTER_REGION }} \
+            --project ${{ secrets.GCP_PROJECT_ID }}
+
+      - name: Ensure diff K8s SA and SecretProviderClass exist
+        run: |
+          kubectl apply -f k8s/liquibase-diff-sa.yaml
+          kubectl apply -f k8s/liquibase-diff-secrets.yaml
+
+      - name: Run Liquibase diff Job against prod DB
+        id: run_diff
+        run: |
+          set -euo pipefail
+          STAGE_DIR="$(mktemp -d)"
+          cp -r liquibase_migrations/* "$STAGE_DIR/"
+          cp hack/init_users.sql "$STAGE_DIR/init_users.sql"
+
+          kubectl create configmap "$CONFIGMAP_NAME" \
+            -n "$NAMESPACE" \
+            --from-file="$STAGE_DIR" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+          envsubst '${JOB_NAME} ${CONFIGMAP_NAME} ${TARGET_DB}' \
+            < k8s/liquibase-diff-job.yaml | kubectl apply -f -
+
+          echo "Waiting for Job $JOB_NAME in namespace $NAMESPACE..."
+          status="running"
+          for _ in $(seq 1 120); do
+            succeeded="$(kubectl get job "$JOB_NAME" -n "$NAMESPACE" -o jsonpath='{.status.succeeded}' 2>/dev/null || true)"
+            failed="$(kubectl get job "$JOB_NAME" -n "$NAMESPACE" -o jsonpath='{.status.failed}' 2>/dev/null || true)"
+            if [ "${succeeded:-0}" -ge 1 ]; then
+              status="succeeded"
+              break
+            fi
+            if [ "${failed:-0}" -ge 1 ]; then
+              status="failed"
+              break
+            fi
+            sleep 5
+          done
+
+          if [ "$status" != "succeeded" ]; then
+            echo "::error::Liquibase diff Job $JOB_NAME ended with status: $status"
+            kubectl describe job "$JOB_NAME" -n "$NAMESPACE" || true
+            kubectl logs "job/${JOB_NAME}" -n "$NAMESPACE" --all-containers --prefix=true || true
+            exit 1
+          fi
+
+          kubectl logs "job/${JOB_NAME}" -n "$NAMESPACE" -c liquibase-diff > diff-report.md
+          {
+            echo "## Auth Liquibase Diff Report (\`${TARGET_DB}\`)"
+            echo ""
+            cat diff-report.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post sticky PR comment
+        if: github.event_name == 'pull_request' && success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- liquibase-db-diff:auth -->';
+            const report = fs.readFileSync('diff-report.md', 'utf8');
+            const maxLen = 60000;
+            const truncated = report.length > maxLen
+              ? report.slice(0, maxLen) + '\n\n... *(truncated — see workflow Job Summary for full output)*'
+              : report;
+            const body = `${marker}\n## Auth Liquibase Diff Report (\`${process.env.TARGET_DB}\`)\n\n${truncated}`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Cleanup ephemeral diff Job and ConfigMap
+        if: always()
+        run: |
+          kubectl delete job "$JOB_NAME" -n "$NAMESPACE" --ignore-not-found=true
+          kubectl delete configmap "$CONFIGMAP_NAME" -n "$NAMESPACE" --ignore-not-found=true

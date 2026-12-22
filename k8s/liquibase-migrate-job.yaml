@@ -1,0 +1,166 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${JOB_NAME}
+  namespace: solomon
+  labels:
+    app: auth-liquibase-migrate
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: auth-liquibase-migrate
+    spec:
+      serviceAccountName: liquibase-migrate-sa
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: ghcr-secret
+      volumes:
+        - name: secrets-store-volume
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: "liquibase-migrate-secrets"
+        - name: changelogs
+          configMap:
+            name: ${CONFIGMAP_NAME}
+      initContainers:
+        - name: cloudsql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:latest
+          restartPolicy: Always
+          command:
+            - "/cloud-sql-proxy"
+            - "--private-ip"
+            - "--structured-logs"
+            - "--quiet"
+            - "--port=5432"
+            - "--address=127.0.0.1"
+            - "project-66012d22-0833-4897-a6e:europe-southwest1:solomon"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+          securityContext:
+            runAsNonRoot: true
+
+        - name: liquibase-bootstrap
+          image: ghcr.io/danielfloresdiaz/liquibase-pg:5.0.4
+          imagePullPolicy: Always
+          env:
+            - name: DB_NAME
+              value: "${DB_NAME}"
+          command:
+            - "/bin/sh"
+            - "-ec"
+            - |
+              attempts=0
+              while ! nc -z 127.0.0.1 5432; do
+                attempts=$((attempts + 1))
+                [ "$attempts" -ge 60 ] && echo "Cloud SQL Proxy timed out" && exit 1
+                sleep 2
+              done
+              POSTGRES_PASSWORD="$(cat /mnt/secrets/postgres_password)"
+              liquibase \
+                --search-path=/liquibase/changelog \
+                --liquibase-schema-name=public \
+                update \
+                --changelog-file=changelog-master.yaml \
+                --context-filter=bootstrap \
+                --url="jdbc:postgresql://127.0.0.1:5432/${DB_NAME}" \
+                --username=postgres \
+                --password="${POSTGRES_PASSWORD}"
+          volumeMounts:
+            - name: secrets-store-volume
+              mountPath: /mnt/secrets
+              readOnly: true
+            - name: changelogs
+              mountPath: /liquibase/changelog
+              readOnly: true
+
+        - name: auth-migrate
+          image: ${AUTH_IMAGE}
+          imagePullPolicy: Always
+          env:
+            - name: DB_NAME
+              value: "${DB_NAME}"
+            - name: GOTRUE_DB_DRIVER
+              value: "postgres"
+            - name: GOTRUE_DB_NAMESPACE
+              value: "auth"
+            - name: API_EXTERNAL_URL
+              value: "http://localhost:9999"
+            - name: GOTRUE_SITE_URL
+              value: "http://localhost:3000"
+            - name: GOTRUE_JWT_SECRET
+              value: "migrate-placeholder-secret"
+          command:
+            - "/bin/sh"
+            - "-ec"
+            - |
+              urlencode() {
+                local string="$1"
+                local strlen=${#string}
+                local encoded=""
+                local pos=0
+                while [ "$pos" -lt "$strlen" ]; do
+                  c=$(printf '%s' "$string" | cut -c $((pos + 1)))
+                  case "$c" in
+                    [-_.~a-zA-Z0-9]) o="$c" ;;
+                    *) o=$(printf '%%%02x' "'$c") ;;
+                  esac
+                  encoded="${encoded}${o}"
+                  pos=$((pos + 1))
+                done
+                printf '%s' "$encoded"
+              }
+              AUTH_DB_ADMIN_PASSWORD="$(cat /mnt/secrets/auth_db_admin_password)"
+              ENCODED_PW="$(urlencode "$AUTH_DB_ADMIN_PASSWORD")"
+              export GOTRUE_DB_DATABASE_URL="postgres://auth_admin:${ENCODED_PW}@127.0.0.1:5432/${DB_NAME}"
+              auth migrate
+          volumeMounts:
+            - name: secrets-store-volume
+              mountPath: /mnt/secrets
+              readOnly: true
+
+      containers:
+        - name: liquibase-update
+          image: ghcr.io/danielfloresdiaz/liquibase-pg:5.0.4
+          imagePullPolicy: Always
+          env:
+            - name: DB_NAME
+              value: "${DB_NAME}"
+            - name: RELEASE_TAG
+              value: "${RELEASE_TAG}"
+          command:
+            - "/bin/sh"
+            - "-ec"
+            - |
+              POSTGRES_PASSWORD="$(cat /mnt/secrets/postgres_password)"
+              liquibase \
+                --search-path=/liquibase/changelog \
+                --liquibase-schema-name=public \
+                update \
+                --changelog-file=changelog-master.yaml \
+                --url="jdbc:postgresql://127.0.0.1:5432/${DB_NAME}" \
+                --username=postgres \
+                --password="${POSTGRES_PASSWORD}"
+              liquibase \
+                --liquibase-schema-name=public \
+                tag \
+                --tag="${RELEASE_TAG}" \
+                --url="jdbc:postgresql://127.0.0.1:5432/${DB_NAME}" \
+                --username=postgres \
+                --password="${POSTGRES_PASSWORD}"
+          volumeMounts:
+            - name: secrets-store-volume
+              mountPath: /mnt/secrets
+              readOnly: true
+            - name: changelogs
+              mountPath: /liquibase/changelog
+              readOnly: true

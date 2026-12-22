@@ -1,0 +1,200 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${JOB_NAME}
+  namespace: solomon
+  labels:
+    app: auth-liquibase-diff
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app: auth-liquibase-diff
+    spec:
+      serviceAccountName: liquibase-diff-sa
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: ghcr-secret
+      volumes:
+        - name: secrets-store-volume
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: "liquibase-diff-secrets"
+        - name: changelogs
+          configMap:
+            name: ${CONFIGMAP_NAME}
+      initContainers:
+        - name: cloudsql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:latest
+          restartPolicy: Always
+          command:
+            - "/cloud-sql-proxy"
+            - "--private-ip"
+            - "--structured-logs"
+            - "--quiet"
+            - "--port=5432"
+            - "--address=127.0.0.1"
+            - "project-66012d22-0833-4897-a6e:europe-southwest1:solomon"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+          securityContext:
+            runAsNonRoot: true
+
+        - name: ref-postgres
+          image: postgres:15
+          restartPolicy: Always
+          args: ["-p", "5433"]
+          env:
+            - name: POSTGRES_USER
+              value: "postgres"
+            - name: POSTGRES_PASSWORD
+              value: "root"
+            - name: POSTGRES_DB
+              value: "postgres_auth"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+        - name: ref-bootstrap
+          image: ghcr.io/danielfloresdiaz/liquibase-pg:5.0.4
+          imagePullPolicy: Always
+          command:
+            - "/bin/sh"
+            - "-ec"
+            - |
+              attempts=0
+              until pg_isready -h 127.0.0.1 -p 5433 -U postgres >/dev/null 2>&1; do
+                attempts=$((attempts + 1))
+                [ "$attempts" -ge 60 ] && echo "Reference Postgres timed out" && exit 1
+                sleep 2
+              done
+              PGPASSWORD=root psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U postgres -d postgres_auth -f /liquibase/changelog/init_users.sql
+              liquibase \
+                --search-path=/liquibase/changelog \
+                --liquibase-schema-name=public \
+                update \
+                --changelog-file=changelog-master.yaml \
+                --context-filter=bootstrap \
+                --url="jdbc:postgresql://127.0.0.1:5433/postgres_auth" \
+                --username=postgres \
+                --password=root
+          volumeMounts:
+            - name: changelogs
+              mountPath: /liquibase/changelog
+              readOnly: true
+
+        - name: ref-auth-migrate
+          image: ghcr.io/danielfloresdiaz/auth:latest
+          imagePullPolicy: Always
+          env:
+            - name: GOTRUE_DB_DRIVER
+              value: "postgres"
+            - name: GOTRUE_DB_DATABASE_URL
+              value: "postgres://auth_admin:root@127.0.0.1:5433/postgres_auth"
+            - name: GOTRUE_DB_NAMESPACE
+              value: "auth"
+            - name: API_EXTERNAL_URL
+              value: "http://localhost:9999"
+            - name: GOTRUE_SITE_URL
+              value: "http://localhost:3000"
+            - name: GOTRUE_JWT_SECRET
+              value: "diff-placeholder-secret"
+          command: ["auth", "migrate"]
+
+      containers:
+        - name: liquibase-diff
+          image: ghcr.io/danielfloresdiaz/liquibase-pg:5.0.4
+          imagePullPolicy: Always
+          env:
+            - name: TARGET_DB
+              value: "${TARGET_DB}"
+          command:
+            - "/bin/sh"
+            - "-ec"
+            - |
+              # 1. Finish migrating the ephemeral PR reference database
+              liquibase \
+                --search-path=/liquibase/changelog \
+                --liquibase-schema-name=public \
+                update \
+                --changelog-file=changelog-master.yaml \
+                --url="jdbc:postgresql://127.0.0.1:5433/postgres_auth" \
+                --username=postgres \
+                --password=root >/tmp/ref-update.log 2>&1
+
+              # 2. Wait for Cloud SQL Proxy
+              attempts=0
+              while ! nc -z 127.0.0.1 5432; do
+                attempts=$((attempts + 1))
+                [ "$attempts" -ge 60 ] && echo "Cloud SQL Proxy timed out" && exit 1
+                sleep 2
+              done
+
+              LIQUIBASE_RO_PASSWORD="$(cat /mnt/secrets/liquibase_ro_password)"
+
+              echo "### Pending Liquibase Changesets (\`${TARGET_DB}\`)"
+              HAS_CHANGELOG="$(PGPASSWORD="$LIQUIBASE_RO_PASSWORD" psql -h 127.0.0.1 -p 5432 -U liquibase_ro -d "$TARGET_DB" -tAc "SELECT to_regclass('public.databasechangelog') IS NOT NULL" 2>/dev/null || echo f)"
+              if [ "$HAS_CHANGELOG" = "t" ]; then
+                echo '```text'
+                liquibase \
+                  --search-path=/liquibase/changelog \
+                  --liquibase-schema-name=public \
+                  status \
+                  --verbose=true \
+                  --changelog-file=changelog-master.yaml \
+                  --url="jdbc:postgresql://127.0.0.1:5432/${TARGET_DB}" \
+                  --username=liquibase_ro \
+                  --password="${LIQUIBASE_RO_PASSWORD}" || true
+                echo '```'
+
+                echo ""
+                echo "<details><summary>Generated SQL preview (<code>liquibase update-sql</code>)</summary>"
+                echo ""
+                echo '```sql'
+                liquibase \
+                  --search-path=/liquibase/changelog \
+                  --liquibase-schema-name=public \
+                  update-sql \
+                  --changelog-file=changelog-master.yaml \
+                  --url="jdbc:postgresql://127.0.0.1:5432/${TARGET_DB}" \
+                  --username=liquibase_ro \
+                  --password="${LIQUIBASE_RO_PASSWORD}" || true
+                echo '```'
+                echo "</details>"
+              else
+                echo "> \`public.databasechangelog\` does not exist yet on \`${TARGET_DB}\` (fresh/uninitialized database)."
+              fi
+
+              echo ""
+              echo "### Schema Diff (PR Reference DB vs Live \`${TARGET_DB}\`)"
+              echo '```text'
+              liquibase diff \
+                --schemas=auth,public \
+                --diff-types=tables,columns,indexes,views,foreignkeys,uniqueconstraints,primarykeys,sequences \
+                --reference-url="jdbc:postgresql://127.0.0.1:5433/postgres_auth" \
+                --reference-username=postgres \
+                --reference-password=root \
+                --url="jdbc:postgresql://127.0.0.1:5432/${TARGET_DB}" \
+                --username=liquibase_ro \
+                --password="${LIQUIBASE_RO_PASSWORD}"
+              echo '```'
+          volumeMounts:
+            - name: secrets-store-volume
+              mountPath: /mnt/secrets
+              readOnly: true
+            - name: changelogs
+              mountPath: /liquibase/changelog
+              readOnly: true
