@@ -156,13 +156,11 @@ func (a *API) verifyGet(w http.ResponseWriter, r *http.Request, params *VerifyPa
 		if terr != nil {
 			return terr
 		}
+		if terr := a.checkInviteVerification(params.Type, user); terr != nil {
+			return terr
+		}
 		switch params.Type {
-		case mail.SignupVerification:
-			user, terr = a.signupVerify(r, ctx, tx, user)
-		case mail.InviteVerification:
-			if !a.config.External.Email.Enabled {
-				return apierrors.NewForbiddenError(apierrors.ErrorCodeOTPExpired, "Email link is invalid or has expired")
-			}
+		case mail.SignupVerification, mail.InviteVerification:
 			user, terr = a.signupVerify(r, ctx, tx, user)
 		case mail.RecoveryVerification, mail.MagicLinkVerification:
 			user, terr = a.recoverVerify(r, tx, user)
@@ -190,7 +188,7 @@ func (a *API) verifyGet(w http.ResponseWriter, r *http.Request, params *VerifyPa
 
 		// Reload user model from db.
 		// This is important for refreshing the data in any generated columns like IsAnonymous.
-		if terr := tx.Reload(user); err != nil {
+		if terr := tx.Reload(user); terr != nil {
 			return terr
 		}
 
@@ -264,14 +262,12 @@ func (a *API) verifyPost(w http.ResponseWriter, r *http.Request, params *VerifyP
 		if terr != nil {
 			return terr
 		}
+		if terr := a.checkInviteVerification(params.Type, user); terr != nil {
+			return terr
+		}
 
 		switch params.Type {
-		case mail.SignupVerification:
-			user, terr = a.signupVerify(r, ctx, tx, user)
-		case mail.InviteVerification:
-			if !a.config.External.Email.Enabled {
-				return apierrors.NewForbiddenError(apierrors.ErrorCodeOTPExpired, "Email link is invalid or has expired")
-			}
+		case mail.SignupVerification, mail.InviteVerification:
 			user, terr = a.signupVerify(r, ctx, tx, user)
 		case mail.RecoveryVerification, mail.MagicLinkVerification:
 			user, terr = a.recoverVerify(r, tx, user)
@@ -326,6 +322,20 @@ func (a *API) verifyPost(w http.ResponseWriter, r *http.Request, params *VerifyP
 	})
 
 	return sendJSON(w, http.StatusOK, token)
+}
+
+// checkInviteVerification refuses to confirm an invited user with only an
+// emailed token of any kind while email login is off. The user must go through
+// /accept-invite, where an external provider proves that they own the address.
+func (a *API) checkInviteVerification(verificationType string, user *models.User) error {
+	if a.config.External.Email.Enabled || verificationType == smsVerification || verificationType == phoneChangeVerification {
+		return nil
+	}
+	pendingInvite := user.InvitedAt != nil && !user.IsConfirmed()
+	if verificationType == mail.InviteVerification || pendingInvite {
+		return apierrors.NewForbiddenError(apierrors.ErrorCodeOTPExpired, "Email link is invalid or has expired")
+	}
+	return nil
 }
 
 func (a *API) signupVerify(r *http.Request, ctx context.Context, conn *storage.Connection, user *models.User) (*models.User, error) {

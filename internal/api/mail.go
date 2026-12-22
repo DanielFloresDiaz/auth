@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"net/http"
 	"regexp"
 	"strings"
@@ -101,6 +102,9 @@ func (a *API) adminGenerateLink(w http.ResponseWriter, r *http.Request) error {
 	var url string
 	now := time.Now()
 	otp := crypto.GenerateOtp(config.Mailer.OtpLength)
+	if params.Type == mail.InviteVerification {
+		otp = rand.Text() // see sendInvite
+	}
 
 	hashedToken := crypto.GenerateTokenHash(params.Email, otp)
 
@@ -367,10 +371,11 @@ func (a *API) sendConfirmation(r *http.Request, tx *storage.Connection, u *model
 
 func (a *API) sendInvite(r *http.Request, tx *storage.Connection, u *models.User) error {
 	config := a.config
-	otpLength := config.Mailer.OtpLength
 	var err error
 	oldToken := u.ConfirmationToken
-	otp := crypto.GenerateOtp(otpLength)
+	// The invite link is looked up by the token alone, without the email, so a
+	// short code could be guessed.
+	otp := rand.Text()
 
 	u.ConfirmationToken = crypto.GenerateTokenHash(u.GetEmail(), otp)
 	now := time.Now()
@@ -767,6 +772,30 @@ type sendEmailParams struct {
 	recipientEmail      string
 }
 
+// checkEmailRateLimit takes one email from the server-wide budget, or returns
+// EmailRateLimitExceeded.
+func (a *API) checkEmailRateLimit(r *http.Request) error {
+	config := a.config
+
+	// if the number of events is set to zero, we immediately apply rate limits.
+	exceeded := config.RateLimitEmailSent.Events == 0
+
+	// TODO(km): Deprecate this behaviour - rate limits should still be applied to autoconfirm
+	if !exceeded && !config.Mailer.Autoconfirm {
+		exceeded = !a.limiterOpts.Email.Allow()
+	}
+	if !exceeded {
+		return nil
+	}
+
+	emailRateLimitCounter.Add(
+		r.Context(),
+		1,
+		metric.WithAttributeSet(attribute.NewSet(attribute.String("path", r.URL.Path))),
+	)
+	return EmailRateLimitExceeded
+}
+
 func (a *API) sendEmail(r *http.Request, tx *storage.Connection, u *models.User, params sendEmailParams) error {
 	ctx := r.Context()
 	config := a.config
@@ -798,27 +827,8 @@ func (a *API) sendEmail(r *http.Request, tx *storage.Connection, u *models.User,
 		}
 	}
 
-	// if the number of events is set to zero, we immediately apply rate limits.
-	if config.RateLimitEmailSent.Events == 0 {
-		emailRateLimitCounter.Add(
-			ctx,
-			1,
-			metric.WithAttributeSet(attribute.NewSet(attribute.String("path", r.URL.Path))),
-		)
-		return EmailRateLimitExceeded
-	}
-
-	// TODO(km): Deprecate this behaviour - rate limits should still be applied to autoconfirm
-	if !config.Mailer.Autoconfirm {
-		// apply rate limiting before the email is sent out
-		if ok := a.limiterOpts.Email.Allow(); !ok {
-			emailRateLimitCounter.Add(
-				ctx,
-				1,
-				metric.WithAttributeSet(attribute.NewSet(attribute.String("path", r.URL.Path))),
-			)
-			return EmailRateLimitExceeded
-		}
+	if err := a.checkEmailRateLimit(r); err != nil {
+		return err
 	}
 
 	if config.Hook.SendEmail.Enabled {

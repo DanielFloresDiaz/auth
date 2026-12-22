@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -94,7 +95,15 @@ func (a *API) CreateWhitelistRequest(w http.ResponseWriter, r *http.Request) err
 		return apierrors.NewInternalServerError("External host is not configured")
 	}
 
-	tokenHash := crypto.GenerateTokenHash(email, crypto.GenerateOtp(config.Mailer.OtpLength))
+	if !a.checkEmailAddressAuthorization(email) {
+		return apierrors.NewBadRequestError(apierrors.ErrorCodeEmailAddressNotAuthorized, "Email address %q cannot be used as it is not authorized", email)
+	}
+	if err := a.checkEmailRateLimit(r); err != nil {
+		return apierrors.NewTooManyRequestsError(apierrors.ErrorCodeOverEmailSendRateLimit, "%s", err.Error())
+	}
+
+	// The link is looked up by the token alone, so a short code could be guessed.
+	tokenHash := crypto.GenerateTokenHash(email, rand.Text())
 	query := url.Values{}
 	query.Set("token", tokenHash)
 	confirmURL := externalURL.ResolveReference(&url.URL{Path: "/whitelist/confirm", RawQuery: query.Encode()}).String()

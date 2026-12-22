@@ -138,6 +138,13 @@ func (a *API) Resend(w http.ResponseWriter, r *http.Request) error {
 			if terr := models.NewAuditLogEntry(config.AuditLog, r, tx, user, models.UserConfirmationRequestedAction, "", nil); terr != nil {
 				return terr
 			}
+			if user.InvitedAt != nil {
+				// keep the long invite token instead of replacing it with a short code
+				if terr := validateSentWithinFrequencyLimit(user.ConfirmationSentAt, config.SMTP.MaxFrequency); terr != nil {
+					return terr
+				}
+				return a.sendInvite(r, tx, user)
+			}
 			flowType := getFlowFromChallenge(params.CodeChallenge)
 			if isPKCEFlow(flowType) {
 				if _, terr := generateFlowState(tx, models.EmailSignup.String(), models.EmailSignup, params.CodeChallengeMethod, params.CodeChallenge, &user.ID, params.OrganizationID, params.ProjectID); terr != nil {

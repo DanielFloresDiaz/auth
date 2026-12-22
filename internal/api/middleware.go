@@ -138,6 +138,15 @@ func (a *API) limitHandler(lmt *limiter.Limiter) middlewareHandler {
 	}
 }
 
+// limitInviteLookup applies the verify limit to requests that look up an invite
+// token, so that tokens cannot be guessed through /authorize.
+func (a *API) limitInviteLookup(w http.ResponseWriter, req *http.Request) (context.Context, error) {
+	if req.URL.Query().Get("invite_token") == "" {
+		return req.Context(), nil
+	}
+	return req.Context(), a.performRateLimiting(a.limiterOpts.Verify, req)
+}
+
 // requireOAuthClientAuth authenticates an OAuth client as middleware
 // Requires client_id to be present and validates client credentials
 func (a *API) requireOAuthClientAuth(w http.ResponseWriter, r *http.Request) (context.Context, error) {
