@@ -31,25 +31,25 @@ copy:
     title: You have been invited to Insidec
     preheader: "You were invited to Insidec for {{ .Email }}. Accept the invitation and sign in with Google or GitHub to join your team."
     eyebrow: Knowledge graph search for e-commerce
-    intro: "You&rsquo;ve been invited to create an Insidec account. Tap the button below to continue&mdash;you&rsquo;ll sign in with Google or GitHub on the next screen so we can connect you to the right catalog workspace."
+    intro: "You’ve been invited to create an Insidec account. Tap the button below to continue—you’ll sign in with Google or GitHub on the next screen so we can connect you to the right catalog workspace."
     step1: Open your secure invitation link.
     step2: "Sign in with Google or GitHub using {{ .Email }}."
     step3: Explore search and merchandising tools in your Insidec project.
-    footer: "Insidec sent this invitation to {{ .Email }}. The link is for that address only. If you weren&rsquo;t expecting access, you can ignore this email&mdash;no account will be created without your sign-in."
+    footer: "Insidec sent this invitation to {{ .Email }}. The link is for that address only. If you weren’t expecting access, you can ignore this email—no account will be created without your sign-in."
   accept_invite:
     title: Accept invitation — Insidec
     eyebrow: Knowledge graph search for e-commerce
-    lead: "You opened a valid Insidec invitation. Sign in with a provider that uses the email below&mdash;we&rsquo;ll connect you to the right catalog workspace."
+    lead: "You opened a valid Insidec invitation. Sign in with a provider that uses the email below—we’ll connect you to the right catalog workspace."
     step1: Choose Google or GitHub.
     step2: Confirm access with your identity provider.
     step3: Explore search and merchandising in your project.
-    footer: This page completes your Insidec invitation only. If you didn&rsquo;t expect access, close this window.
+    footer: This page completes your Insidec invitation only. If you didn’t expect access, close this window.
   whitelist_confirmation:
     title: Confirm your Insidec access request
     preheader: "Confirm the Insidec access request for {{ .Email }}. A project admin reviews it only after you open this link."
     eyebrow: Knowledge graph search for e-commerce
     intro: Someone used this email address to request access to Insidec. Use the button below to confirm it so a project admin can review the request.
-    footer: "Insidec sent this message because {{ .Email }} was used to request access. The link is for that address only. If you did not ask for this, you can ignore this email&mdash;no request will be recorded without your confirmation."
+    footer: "Insidec sent this message because {{ .Email }} was used to request access. The link is for that address only. If you did not ask for this, you can ignore this email—no request will be recorded without your confirmation."
   whitelist_confirmed:
     title: Access request recorded — Insidec
     eyebrow: Knowledge graph search for e-commerce

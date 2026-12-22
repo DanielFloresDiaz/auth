@@ -31,11 +31,11 @@ copy:
     title: You have been invited to Zion and Brawler
     preheader: "You were invited to Solomon for {{ .Email }}. One sign-in opens Zion and Brawler."
     eyebrow: Zion · Brawler
-    intro: "You&rsquo;ve been invited to a Solomon account. Use the button below to continue&mdash;on the next page you&rsquo;ll sign in with Google or GitHub. That sign-in opens both Zion, the inference API, and Brawler, the agent workspace."
+    intro: "You’ve been invited to a Solomon account. Use the button below to continue—on the next page you’ll sign in with Google or GitHub. That sign-in opens both Zion, the inference API, and Brawler, the agent workspace."
     step1: Open your personal invitation link.
     step2: "Sign in with Google or GitHub using {{ .Email }}."
     step3: Use Zion for inference and Brawler for agents with the same account.
-    footer: "Solomon sent this invitation to {{ .Email }} for Zion and Brawler. The link is for that address only. If you weren&rsquo;t expecting access, you can ignore this email&mdash;no account will be created without your sign-in."
+    footer: "Solomon sent this invitation to {{ .Email }} for Zion and Brawler. The link is for that address only. If you weren’t expecting access, you can ignore this email—no account will be created without your sign-in."
   accept_invite:
     title: Accept invitation — Zion and Brawler
     eyebrow: Zion · Brawler
@@ -43,13 +43,13 @@ copy:
     step1: Choose Google or GitHub.
     step2: Confirm access with your identity provider.
     step3: Continue in Zion or Brawler with this account.
-    footer: This page completes your Solomon invitation for Zion and Brawler. If you didn&rsquo;t expect access, close this window.
+    footer: This page completes your Solomon invitation for Zion and Brawler. If you didn’t expect access, close this window.
   whitelist_confirmation:
     title: Confirm your Zion and Brawler access request
     preheader: "Confirm the Solomon access request for {{ .Email }}. One confirmation covers Zion and Brawler."
     eyebrow: Zion · Brawler
     intro: Someone used this email address to request access to Solomon. Confirm it so a project admin can review access to both Zion and Brawler.
-    footer: "Solomon sent this message because {{ .Email }} was used to request access to Zion and Brawler. The link is for that address only. If you did not ask for this, you can ignore this email&mdash;no request will be recorded without your confirmation."
+    footer: "Solomon sent this message because {{ .Email }} was used to request access to Zion and Brawler. The link is for that address only. If you did not ask for this, you can ignore this email—no request will be recorded without your confirmation."
   whitelist_confirmed:
     title: Access request recorded — Zion and Brawler
     eyebrow: Zion · Brawler

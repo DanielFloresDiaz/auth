@@ -91,7 +91,9 @@ func (m *Mailer) mail(
 	return m.renderAndSend(ctx, cfg, typ, to, data, headers, ent)
 }
 
-func (m *Mailer) mailWithBody(
+// themedMail sends the template configured in GOTRUE_MAILER_TEMPLATES_*, or
+// body when none is configured.
+func (m *Mailer) themedMail(
 	ctx context.Context,
 	cfg *conf.GlobalConfiguration,
 	tpl string,
@@ -101,6 +103,9 @@ func (m *Mailer) mailWithBody(
 ) error {
 	if _, ok := lookupEmailContentConfig(&cfg.Mailer.Subjects, tpl); !ok {
 		return fmt.Errorf("templatemailer: template type: %s is invalid", tpl)
+	}
+	if custom, _ := lookupEmailContentConfig(&cfg.Mailer.Templates, tpl); custom != "" {
+		return m.mail(ctx, cfg, tpl, to, data)
 	}
 
 	typ := tpl
@@ -506,7 +511,7 @@ func (o *Cache) loadEntryBody(
 		return nil, err
 	}
 
-	temp, err := template.New(url).Parse(tempStr)
+	temp, err := template.New(url).Funcs(themedTemplateFuncs).Parse(tempStr)
 	if err != nil {
 		err = wrapError(ctx, typ, "template_body_parse_error", err)
 		return nil, err

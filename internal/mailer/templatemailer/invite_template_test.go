@@ -99,6 +99,7 @@ func TestEmbeddedProductThemesLoadFromRepo(t *testing.T) {
 	for _, slug := range []string{"solomon", "iec"} {
 		raw, err := os.ReadFile(filepath.Join(dir, slug, projectThemeFileName)) // #nosec G304 -- reads known embedded theme fixtures from repo templates/
 		require.NoError(t, err, slug)
+		require.NotRegexp(t, `&[a-z]+;`, string(raw), "the templates escape HTML, so entities would show up as text")
 		var partial ProjectTheme
 		require.NoError(t, yaml.Unmarshal(raw, &partial), slug)
 		require.NotEmpty(t, partial.Brand.ProductName, slug)

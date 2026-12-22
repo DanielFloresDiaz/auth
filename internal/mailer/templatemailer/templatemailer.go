@@ -230,7 +230,7 @@ func (m *Mailer) InviteMail(r *http.Request, user *models.User, otp, referrerURL
 		return err
 	}
 	data["Theme"] = theme
-	return m.mailWithBody(r.Context(), m.cfg, InviteTemplate, user.GetEmail(), data, defaultInviteMailTemplateBody())
+	return m.themedMail(r.Context(), m.cfg, InviteTemplate, user.GetEmail(), data, defaultInviteMailTemplateBody())
 }
 
 func inviteConfirmationURL(cfg *conf.GlobalConfiguration, user *models.User, referrerURL string, externalURL *url.URL) (string, error) {
@@ -525,7 +525,7 @@ func (m *Mailer) WhitelistConfirmationMail(r *http.Request, projectID, email, co
 		return err
 	}
 	data["Theme"] = rendered
-	return m.mailWithBody(r.Context(), m.cfg, WhitelistConfirmationTemplate, email, data, defaultWhitelistConfirmationMailTemplateBody())
+	return m.themedMail(r.Context(), m.cfg, WhitelistConfirmationTemplate, email, data, defaultWhitelistConfirmationMailTemplateBody())
 }
 
 func (m *Mailer) MFAFactorUnenrolledNotificationMail(r *http.Request, user *models.User, factorType string) error {
