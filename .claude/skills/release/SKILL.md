@@ -13,7 +13,7 @@ license: MIT
 
 # Auth release workflow
 
-`auth` is the Solomon fork of supabase/auth (GoTrue). It provides the identity layer for every Solomon product. A `v<version>` tag runs `.github/workflows/release.yaml`, which builds the binaries with `-X github.com/supabase/auth/internal/utilities.Version=<tag>`, builds the image, and creates the GitHub release from `changelogs/<tag>.md`. `deploy.yaml` rolls k8s. There is **no** version field in any manifest: the tag is the version.
+`auth` is the Solomon fork of supabase/auth (GoTrue). It provides the identity layer for every Solomon product. A `v<version>` tag runs `.github/workflows/release.yaml`, which builds the binaries with `-X github.com/supabase/auth/internal/utilities.Version=<tag>`, builds the image, and creates the GitHub release from `changelogs/<tag>.md`. Nothing deploys by itself (see "Deploying the release" below). There is **no** version field in any manifest: the tag is the version.
 
 Run commands from `auth/`. The default branch is **master**.
 
@@ -57,7 +57,7 @@ These rules apply to every version this skill produces. The repo-specific bump g
 ### 3.2 Migrations
 
 - [ ] New Go migrations in `migrations/` are additive, use timestamped names, and run cleanly with `make migrate_dev` on a fresh DB.
-- [ ] The Solomon-specific Liquibase changelogs in `liquibase_migrations/` (`changelog-auth.sql`, `-rls-auth`, `-index-auth`, `-grants-auth`, `-procedures-auth.xml`, `-public`) have unique changeset ids and `--rollback`s.
+- [ ] The Solomon-specific Liquibase changelogs in `liquibase_migrations/` (`changelog-init.sql` [`bootstrap` context], `changelog-roles.sql`, `changelog-auth.sql`, `-rls-auth`, `-index-auth`, `-grants-auth`, `-procedures-auth.xml`, `-public`) have unique changeset ids and `--rollback`s, every file is included in `changelog-master.yaml`, login users live only in `hack/init_users.sql` (and solomon's `.gcloud/init_cloud_sql_users.sh`), and every change is expand/contract.
 - [ ] The solomon root repo keeps its own copies in `solomon/migrations/` (they currently differ). When an auth schema change must reach solomon, zion, or the Rust services' test schemas, list that follow-up.
 
 ### 3.3 Docs and config
@@ -80,6 +80,10 @@ Every command must pass. Fix vet, staticcheck, gosec, and govulncheck findings, 
 ## 4. Deliverable
 
 Report the range and commit count, the grouped summary, the version and date, the files changed, the README, docs, and openapi updates, the gate results (tests skipped unless requested), and the follow-ups (solomon records the new submodule SHA, and migration copies in other repos). Do not commit, tag, or push unless asked. When the user does ask, tag `v<version>` on **master**.
+
+## 5. Deploying the release
+
+Deploys are manual and chosen per version (solomon's `deployment` skill and `docs/blue-green-deployment.md`). Ask the user where the version goes: `dev`, `prod` or `both`. Either tag with a trailer so Release starts the Deploy (`git tag -a v<version> -m "Release v<version>" -m "Deploy: both"`), or deploy after the Release run succeeds with `make deploy VERSION=v<version> TARGET=dev|prod|both`. A lightweight tag or a tag without `Deploy:` deploys nothing. Prod stops with the new color idle: switch traffic with `make deploy-switch VERSION=v<version>` once it is checked. Never deploy or switch without the user's go-ahead.
 
 ### Pull request title and summary
 

@@ -14,37 +14,70 @@ Auth is a user management and authentication server written in Go that powers
 It is originally based on the excellent
 [GoTrue codebase by Netlify](https://github.com/netlify/gotrue), however both have diverged significantly in features and capabilities.
 
-If you wish to contribute to the project, please refer to the [contributing guide](/CONTRIBUTING.md).
+If you wish to contribute to the project, please refer to the [contributing guide](CONTRIBUTING.md).
+
+See [ROADMAP.md](ROADMAP.md).
 
 ## Table of Contents
 
+- [Solomon fork](#solomon-fork)
 - [Quick Start](#quick-start)
 - [Running in Production](#running-in-production)
 - [Configuration](#configuration)
 - [Endpoints](#endpoints)
 
+## Solomon fork
+
+This repository is the Solomon fork of supabase/auth. It is the identity layer of every Solomon product (Zion, Brawler, Nais/IEC, Molho, Pentemon) and runs as one shared server. The sections after this one are the upstream documentation. They still apply, except where this section says otherwise.
+
+### Releases and changelogs
+
+- `changelogs/v<version>.md` and `changelogs/latest.md` are the **fork's** release notes (tags `v<version>`, `.github/workflows/release.yaml`).
+- `CHANGELOG.md` is the upstream release-please history. It is kept for reference and is not edited by fork releases.
+
+### Fork features
+
+| Feature | What it adds |
+|---|---|
+| Organizations and projects | Users belong to an organization within a project (`auth.projects`, `auth.organizations`). Access tokens carry `organization_id`, `project_id`, `organization_role`, `tier_model`, `tier_time`, `tier_usage` and `zdr` (zero data retention). A missing organization makes token issuance fail, so `zdr` is never silently false (`internal/models/organization.go`) |
+| Invites | `POST /invite` (admin) also takes `data`, `organization_id` and `project_id`, and puts the user in that organization and project. `GET /accept-invite?invite_token=…` lets the invited user pick an OAuth provider before `/authorize` |
+| Whitelist requests | `POST /whitelist` (`project_id`, `email`, `answers`; captcha-checked) emails a confirmation link. `GET /whitelist/confirm` turns the link into a pending request that project admins review through Solomon's `/admin/whitelist-requests` routes |
+| Per-project email themes | The invite, accept-invite and whitelist emails are embedded HTML templates (`templates/*.html`). Each project can theme them with `{GOTRUE_MAILER_TEMPLATES_PROJECT_DIR}/{slug}/theme.yaml`, where the slug is the lowercased project name (`templates/solomon/`, `templates/iec/`). The image copies `templates/` to `/templates`, the default. `GOTRUE_MAILER_TEMPLATES_WHITELIST_CONFIRMATION` overrides the whitelist confirmation template |
+| Cross-product handoff | With the OAuth server on (`GOTRUE_OAUTH_SERVER_ENABLED=true`), `GOTRUE_OAUTH_SERVER_HANDOFF_CLIENT_ID` and `GOTRUE_OAUTH_SERVER_HANDOFF_REDIRECT_URIS` (the exact `{origin}/auth/handoff` URLs) make the server upsert a public OAuth client at startup. The product frontends use it to hand a signed-in user to another product's origin |
+
+Upstream features that this deployment uses, documented in `openapi.yaml` rather than below:
+- **Passkeys:** `/passkeys/*`, `/admin/users/{user_id}/passkeys`; `GOTRUE_PASSKEY_*`, `GOTRUE_WEBAUTHN_*`, `GOTRUE_RATE_LIMIT_PASSKEY`.
+- **MFA recovery codes:** `GOTRUE_MFA_RECOVERY_CODES_*`.
+- **SCIM:** `/scim/v2`, off unless `GOTRUE_SCIM_ENABLED=true`.
+
+### Database: two migration systems
+
+1. `hack/init_users.sql` creates the login users (`auth_admin`, `liquibase_ro`, …) outside any migration tool. On Cloud SQL, solomon's `.gcloud/init_cloud_sql_users.sh` does this.
+2. Liquibase 5.0.4 (`liquibase_migrations/changelog-master.yaml`, image `ghcr.io/danielfloresdiaz/liquibase-pg:5.0.4`) runs once with `--context-filter=bootstrap` (`changelog-init.sql`: `auth` schema, `pgcrypto`, `auth_admin`'s search path).
+3. `auth migrate` applies the upstream Go migrations in `migrations/`.
+4. Liquibase runs the full `changelog-master.yaml` (non-login roles, Solomon tables, RLS, indexes, grants, procedures).
+
+`make dev` runs this chain in `docker-compose.yml`. Migrations must be expand/contract, because they run while the previous release still serves traffic.
+
+### Deployment
+
+GKE, blue/green (design and runbook: solomon's `docs/blue-green-deployment.md`). `.github/workflows/deploy.yaml` runs the Liquibase migration Job (`k8s/liquibase-migrate-job.yaml`), then `scripts/k8s/bluegreen.sh` deploys the idle color of `kustomize/colors/<env>-<color>/`, smoke-tests it, and switches `k8s/services/service-<env>.yaml`. Deploys are manual and per version: run the **Deploy** workflow (inputs `version`, `target` = `dev`, `prod` or `both`) or `make deploy VERSION=v<version> TARGET=dev|prod|both` (needs `gh`). A release tag can request the same deploy with a `Deploy: dev|prod|both` line in its annotated message. Prod deploys stop with the new color idle; switch traffic separately with `make deploy-switch VERSION=v<version>` (or the ops workflow's `switch` action). `.github/workflows/db-diff.yaml` previews migrations on pull requests (when `vars.RUN_DB_DIFF == 'true'`). `.github/workflows/bluegreen-ops.yaml` runs status, rollback and retire. Never `kubectl apply` the overlays or the Service files directly. `.gcloud/` holds the Secret Manager binding and manual migration scripts.
+
 ## Quick Start
 
 Create a `.env` file to store your own custom environment variables. See [`example.env`](example.env)
 
-1. Start the local Postgres database in a Postgres container: `docker-compose -f docker-compose-dev.yml up postgres`
-2. Build the auth binary: `make build` . You should see an output like this:
-
-```bash
-go build -ldflags "-X github.com/supabase/auth/cmd.Version=`git rev-parse HEAD`"
-GOOS=linux GOARCH=arm64 go build -ldflags "-X github.com/supabase/auth/cmd.Version=`git rev-parse HEAD`" -o gotrue-arm64
-```
-
+1. Start the local Postgres database and run the migration chain: `make dev-db` (Postgres from `docker-compose.yml` on `localhost:5437`)
+2. Build the auth binary: `make build`. It builds `auth`, `auth-amd64`, `auth-arm64` and `auth-darwin-arm64`, stamping the version with `-X github.com/supabase/auth/internal/utilities.Version=…`
 3. Execute the auth binary: `./auth`
 
 ### If you have Docker installed
 
 Create a `.env.docker` file to store your own custom env vars. See [`example.docker.env`](example.docker.env)
 
-1. `make build`
-2. `make dev`
-3. `docker ps` should show two Docker containers (`auth-auth-1` and `auth-postgres-1`)
-4. That's it! Visit the [health check endpoint](http://localhost:9999/health) to confirm that auth is running.
+1. `make dev`
+2. `docker ps` should show the `auth_postgres` and `auth` containers (the one-shot Liquibase and `auth-migrate` containers exit once done)
+3. That's it! Visit the [health check endpoint](http://localhost:9999/health) to confirm that auth is running.
 
 ## Running in production
 

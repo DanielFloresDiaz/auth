@@ -8,7 +8,7 @@ Please help us keep all our projects open and inclusive. Kindly follow our [Code
 
 ## Quick Start
 
-Auth has a development container setup that makes it easy to get started contributing. This setup only requires that [Docker](https://www.docker.com/get-started) is setup on your system. The development container setup includes a PostgreSQL container with migrations already applied and a container running GoTrue that will perform a hot reload when changes to the source code are detected.
+Auth has a development container setup that makes it easy to get started contributing. This setup only requires that [Docker](https://www.docker.com/get-started) is setup on your system. `docker-compose.yml` starts a PostgreSQL container (`auth_postgres`, host port 5437), runs the Liquibase bootstrap, the GoTrue migrations and the full Liquibase changelog as one-shot containers, then starts a container (`auth`) running GoTrue that will perform a hot reload when changes to the source code are detected.
 
 If you would like to run Auth locally or learn more about what these containers are doing for you, continue reading the [Setup and Tooling](#setup-and-tooling) section below. Otherwise, you can skip ahead to the [How To Verify that GoTrue is Available](#how-to-verify-that-auth-is-available) section to learn about working with and developing GoTrue.
 
@@ -26,7 +26,7 @@ make dev
 
 ### Running tests in the containers
 
-Start the containers with a fresh database and run the project's tests.
+Start Postgres, run the full migration chain (`make dev-db`), run the project's tests, then remove the containers and the database volume.
 
 ```bash
 make docker-test
@@ -34,7 +34,7 @@ make docker-test
 
 ### Removing the containers
 
-Remove both containers and their volumes. This removes any data associated with the containers.
+Remove the containers and their volumes. This removes any data associated with the containers.
 
 ```bash
 make docker-clean
@@ -59,14 +59,14 @@ Therefore, to contribute to Auth you will need to install these tools.
 
 ### Install Tools
 
-- Install [Go](https://go.dev) 1.22
+- Install [Go](https://go.dev) 1.27 (the exact version is pinned in `go.mod` and the Dockerfiles; `make check-go-version` verifies they match)
 
 ```zsh
 # Via Homebrew on macOS
-brew install go@1.22
+brew install go
 
-# Set the environment variable in the ~/.zshrc file
-echo 'export PATH="/opt/homebrew/opt/go@1.22/bin:$PATH"' >> ~/.zshrc
+# Or let the go command fetch the pinned toolchain from go.mod
+export GOTOOLCHAIN=auto
 ```
 
 - Install [Docker](https://www.docker.com/get-started)
@@ -122,17 +122,15 @@ To complete installation, you will:
 #### Installation Steps
 
 1. Start Docker
-2. To install the PostgreSQL Docker image, run:
+2. To build and start the PostgreSQL container and migrate it, run:
 
 ```zsh
-# Builds the postgres image
-docker-compose -f docker-compose-dev.yml build postgres
-
-# Runs the postgres container
-docker-compose -f docker-compose-dev.yml up postgres
+# Builds the postgres image (dockerfiles/Dockerfile.postgres.dev, which runs hack/init_users.sql on first start),
+# starts it, then runs the Liquibase bootstrap, `auth migrate` and the full Liquibase changelog
+make dev-db
 ```
 
-You should then see in Docker that `auth-postgres-1` is running on `port: 5437`. Host port 5437 keeps this database off Solomon's Postgres on 5432.
+You should then see in Docker that `auth_postgres` is running on `port: 5437`. Host port 5437 keeps this database off Solomon's Postgres on 5432. Its data lives in the `auth_data` volume. The first start creates the login users from `hack/init_users.sql` (`auth_admin`, `supabase_admin`, `solomon_admin`, `solomon_user`, `rl_user`, `liquibase_ro`, all with password `root`). The `auth` schema and the Solomon roles come from Liquibase (see [Database: two migration systems](README.md#database-two-migration-systems) in the README). Running only `make migrate_test` against a fresh database fails, because the `auth` schema does not exist yet.
 
 > **Important** If you happen to already have a local running instance of Postgres running on the port `5432` because you
 > may have installed via [homebrew on macOS](https://formulae.brew.sh/formula/postgresql) then be certain to stop the process using:
@@ -159,7 +157,7 @@ Then build the binary by running:
 make build
 ```
 
-4. To setup the database schema via Soda, run:
+4. `make dev-db` already applied the GoTrue migrations. To apply new ones from your working tree (`hack/migrate.sh`, which runs `go run main.go migrate` as `auth_admin`), run:
 
 ```zsh
 make migrate_test
@@ -185,18 +183,18 @@ Version          Name                         Status
 
 That lists each migration that was applied. Note: there may be more migrations than those listed.
 
-4. Create a `.env` file in the root of the project and copy the following config in [example.env](example.env). Set the values to GOTRUE_SMS_TEST_OTP_VALID_UNTIL in the `.env` file.
+5. Create a `.env` file in the root of the project and copy the following config in [example.env](example.env). Set the values to GOTRUE_SMS_TEST_OTP_VALID_UNTIL in the `.env` file.
 
-5. In order to have Auth connect to your PostgreSQL database running in Docker, it is important to set a connection string like:
+6. In order to have Auth connect to your PostgreSQL database running in Docker, it is important to set a connection string like:
 
 ```
-DATABASE_URL="postgres://supabase_auth_admin:root@localhost:5437/postgres"
+DATABASE_URL="postgres://auth_admin:root@localhost:5437/postgres"
 ```
 
 > Important: Auth requires a set of SMTP credentials to run, you can generate your own SMTP credentials via an SMTP provider such as AWS SES, SendGrid, MailChimp, SendInBlue or any other SMTP providers.
 
-6. Then finally Start Auth
-7. Verify that Auth is Available
+7. Then finally Start Auth
+8. Verify that Auth is Available
 
 ### Starting Auth
 
@@ -218,8 +216,8 @@ To test that your Auth is up and available, you can query the `health` endpoint 
 
 ```json
 {
-  "description": "Auth is a user registration and authentication API",
-  "name": "Auth",
+  "description": "GoTrue is a user registration and authentication API",
+  "name": "GoTrue",
   "version": ""
 }
 ```
@@ -324,7 +322,7 @@ And you should get a new user:
 
 ### List/Find Users
 
-To create a new user, make a request to `GET /admin/users`.
+To list users, make a request to `GET /admin/users`. (Users are created with `POST /admin/users`.)
 
 #### Request
 
@@ -426,11 +424,9 @@ Currently, we don't use a separate test database, so the same database created w
 The following commands should help in setting up a database and running the tests:
 
 ```sh
-# Runs the database in a docker container
-$ docker-compose -f docker-compose-dev.yml up postgres
-
-# Applies the migrations to the database (requires soda cli)
-$ make migrate_test
+# Runs the database in a docker container and applies init_users, the Liquibase bootstrap,
+# the GoTrue migrations and the full Liquibase changelog
+$ make dev-db
 
 # Executes the tests
 $ make test
@@ -446,7 +442,7 @@ In these examples, we change the port from 5432 to 7432.
 > Note: This is not recommended, but if you do, please do not check in changes.
 
 ```
-// file: docker-compose-dev.yml
+// file: docker-compose.yml
 ports:
   - 7432:5432 \ 👈 set the first value to your external facing port
 ```
@@ -454,7 +450,7 @@ ports:
 The port you customize here can them be used in the subsequent configuration:
 
 ```
-// file: database.yaml
+// file: hack/database.yml
 test:
 dialect: "postgres"
 database: "postgres"
@@ -463,26 +459,24 @@ port: {{ envOr "POSTGRES_PORT" "7432" }} 👈 set to your port
 ```
 
 ```
-// file: test.env
-DATABASE_URL="postgres://supabase_auth_admin:root@localhost:7432/postgres" 👈 set to your port
+// file: hack/test.env
+DATABASE_URL="postgres://auth_admin:root@localhost:7432/postgres" 👈 set to your port
+GOTRUE_DB_DATABASE_URL="postgres://auth_admin:root@localhost:7432/postgres" 👈 set to your port
 ```
 
-```
-// file: migrate.sh
-export GOTRUE_DB_DATABASE_URL="postgres://supabase_auth_admin:root@localhost:7432/$DB_ENV"
-```
+`hack/migrate.sh` reads the port from `POSTGRES_PORT` (default 5437), so export `POSTGRES_PORT=7432` instead of editing it.
 
 ## Helpful Docker Commands
 
 ```zsh
 # Command line into bash on the PostgreSQL container
-docker exec -it auth-postgres-1 bash
+docker exec -it auth_postgres bash
 
 # Removes Container
-docker container rm -f auth-postgres-1
+docker container rm -f auth_postgres
 
-# Removes volume
-docker volume rm postgres_data
+# Removes the auth_data volume (Compose prefixes it with the project name)
+docker volume rm auth_auth_data
 ```
 
 ## Updating Package Dependencies
