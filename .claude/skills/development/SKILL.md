@@ -50,12 +50,20 @@ The Go version is pinned in `go.mod` and must match the Dockerfiles. `make check
 3. Regenerate the admin client: `go generate ./client/admin`.
 4. Add tests next to the handler. They need Postgres (`make docker-test`, or `make dev` + `make migrate_test` + `make test`).
 
+A handler that takes `organization_id` / `project_id` calls `resolveTenant` (`internal/api/tenant.go`), which rejects unknown or mismatched IDs and fills in the project. Admin handlers use `requestTenant` (token first, then query). Emails, phones and external identities are unique per **project**: look for duplicates with `uuid.Nil` as the organization plus the project, then refuse the user with `inOtherOrganization`. Lookups for a login keep the organization filter. A public path that creates a user calls `checkSelfSignup` before it does so (see Project rules).
+
+A secret that is looked up on its own (invite and whitelist links) uses `crypto/rand.Text()`. `crypto.GenerateOtp` codes are short and only safe together with the email or phone they were sent to.
+
+Read the client IP with `utilities.GetIPAddress`, never from a header: it applies `GOTRUE_RATE_LIMIT_HEADER_POSITION` (`internal/sbff/trusted_header.go`).
+
 ## Migrations
 
 - Login users + passwords are created **outside** Liquibase (`hack/init_users.sql` locally/CI; `solomon/.gcloud/init_cloud_sql_users.sh` on Cloud SQL). All non-login roles, `auth` schema, `pgcrypto`, grants, `BYPASSRLS`, and DB-scoped `search_path`s live in `liquibase_migrations/` via `changelog-master.yaml` (Liquibase **5.0.4**, `--liquibase-schema-name=public`).
 - Two-phase bootstrap order (local Compose, CI, and CD GKE Job): `init_users` -> `liquibase --liquibase-schema-name=public update --changelog-file=changelog-master.yaml --context-filter=bootstrap` (`changelog-init.sql`) -> GoTrue `auth migrate` -> full Liquibase `changelog-master.yaml`.
 - Changes to the upstream auth schema go in `migrations/` as a new timestamped file. Never edit an applied migration.
-- Solomon roles, RLS, grants, and procedures go in `liquibase_migrations/` as Liquibase changesets with `--rollback` and `logicalFilePath:<filename>`.
+- Solomon tables, roles, RLS, grants, and procedures go in `liquibase_migrations/` as Liquibase changesets with `--rollback` and `logicalFilePath:<filename>`. Until something is deployed, edit the original changeset instead of adding one (see Project rules), then recreate the DBs (`make down`, `make dev`): the changed checksums fail validation on an existing volume.
+- In a rollback, drop triggers before the function they use. Liquibase splits plain rollback text at every `;`, so put a rollback that creates a function inside `<sql splitStatements="false">`.
+- Money columns (spend, limits, credits, `commission`) are `numeric`, in every copy of the schema. request-scheduler-rs reads them as `::float8`, so a type change must ship together with the scheduler.
 - `BYPASSRLS` is a cluster-wide role attribute, and in prod the auth and product DBs share one Cloud SQL instance, so a login user's `BYPASSRLS` must be the same here as in its product's `changelog-roles.sql`. Today `solomon_admin` and `zion_admin` have it. `zion_admin` needs it because request-scheduler-rs reads `auth.organizations` (commission) and `auth.api_key_replacements` across organizations. Without it, RLS hides those rows and the scheduler silently prices spend with no commission.
 - PRs touching migrations run `.github/workflows/db-diff.yaml` (gated by `vars.RUN_DB_DIFF == 'true'`, running as `liquibase_ro` via GKE Job). CD (`.github/workflows/deploy.yaml`) runs migrations before each blue/green deploy (`deploy-dev` -> `deploy-prod`, started by hand per version).
 - **Migrations must be backward compatible (expand/contract).** They run while the old color still serves traffic, and a rollback sends traffic back to the old code on the new schema. Ship a destructive change (drop/rename a column or table, tighten a constraint) as a separate later release, once no running color needs the old shape.
@@ -74,8 +82,10 @@ The Go version is pinned in `go.mod` and must match the Dockerfiles. `make check
 - `kustomize/base` + `overlays/<env>`: the Deployment and its ConfigMap only. `kustomize/colors/<env>-<color>/`: `nameSuffix` + `color` label (+ dev VPA with a hard-coded `targetRef`). `kustomize/shared/`: the Ingress (`dev-auth-ingress`; names must never change). `kustomize/bluegreen/<env>.env`: script settings.
 - `k8s/services/service-<env>.yaml` selects `color: ${BG_ACTIVE_COLOR}`. Never `kubectl apply` it or the overlays directly.
 - `scripts/k8s/bluegreen.sh`, `.github/actions/gke-setup/`, and `.github/workflows/bluegreen-ops.yaml` are synced from solomon (`make sync-bluegreen`). Change them there; run `make check-bluegreen-layout` in solomon after editing `kustomize/` or `k8s/services/`.
-- Known issue: `kustomize/shared/overlays/prod` still renders the dev host and the `auth-ip` static IP. Fix it before the first ≥1.0 (prod) release.
-- `liquibase_migrations/` is one of three copies of the Solomon auth changelogs. The others are `solomon/migrations/` (Solomon's test stack) and `zion/migrations/changelog-auth.sql` (Zion's minimal test copy). Keep all three in step when a Solomon auth table changes. The Rust services (the rate-limiter-rs and request-scheduler-rs test schemas) also carry copies of some `auth` tables (`auth.projects`, `auth.api_keys`). Propagate column changes they depend on.
+- Prod needs the global static IP `auth-prod-ip`, with solomonauth.com pointing at it, before its first release. Keep `BG_VERIFY_URLS` empty in `kustomize/bluegreen/prod.env` for that release: verify runs before `apply-shared` creates the Ingress.
+- Dev mounts the secret class `auth-secrets` and prod `auth-secrets-prod` (`k8s/app-secrets.yaml`), because a GitHub OAuth app has one callback URL. Every secret listed there must exist in Secret Manager, or the pods do not start.
+- A key in the kustomize ConfigMap reaches the container only if `kustomize/base/deployment.yaml` references it.
+- `liquibase_migrations/` is one of three copies of the Solomon auth changelogs. The others are `solomon/migrations/` (Solomon's test stack) and `zion/migrations/changelog-auth.sql` (Zion's minimal test copy). Keep all three in step when a Solomon auth table changes. `brawler/migrations/changelog-auth.sql` and the Rust services (the rate-limiter-rs and request-scheduler-rs test schemas) also carry copies of some `auth` tables (`auth.projects`, `auth.api_keys`). Propagate column changes they depend on.
 - There are no usage summary tables in auth: usage lives in the products (Zion's `zion.usage` and its hourly rollup). Auth only holds `auth.api_key_replacements`, the flat lineage of recreated API keys that Solomon's `recreate_api_key` writes.
 
 ## Checks
@@ -97,6 +107,8 @@ Never edit `CHANGELOG.md` (upstream history). Use the `release` skill for fork r
 
 Rules the user has set for this repository. They override the defaults above. Add an entry whenever the user states one (see "Keeping this skill current"), using the format `- YYYY-MM-DD: <rule>. <reason, if given>`.
 
+- 2026-12-22: Refuse an `organization_id` when a person creates their own account, whatever the method. Only an invite or an admin request puts a new user in an organization. Reason: knowing an organization's ID must not be enough to join it.
+- 2026-12-22: Until something is deployed, change a table, index or procedure by editing its original changeset in `liquibase_migrations/` (and in its copies), not by adding a new changeset. Upstream Go migrations in `migrations/` stay untouched. Reason: nothing is running yet and there is no data to migrate.
 - 2026-11-19: Change files only with the Edit and Write tools, never through Bash (`sed`, `awk`, `python -c`, `tee`, heredocs). Reason: Bash edits skip the diff review and bypass permission checks.
 
 ## Keeping this skill current
