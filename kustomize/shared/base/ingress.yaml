@@ -25,14 +25,4 @@ spec:
               name: auth-service-dev
               port:
                 number: 9999
-  # Note: Uncomment the following rule when the first production version is implemented
-# - host: solomonauth.com
-  #   http:
-  #     paths:
-  #       - path: /*
-  #         pathType: ImplementationSpecific
-  #         backend:
-  #           service:
-  #             name: auth-service-prod
-  #             port:
-  #               number: 9999
+  # overlays/prod replaces the host, the Service and the static IP.

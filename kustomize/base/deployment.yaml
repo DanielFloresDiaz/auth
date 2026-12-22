@@ -31,8 +31,8 @@ spec:
           emptyDir: {}
       initContainers:
         - name: secret-setup
-          image: busybox:latest
-          imagePullPolicy: Always
+          image: busybox:1.37.0
+          imagePullPolicy: IfNotPresent
           resources:
             requests:
               cpu: "50m"
@@ -300,18 +300,45 @@ spec:
                   key: GOTRUE_SECURITY_CAPTCHA_ENABLED
                   
             # SAML config
-            - name: GOTRUE_EXTERNAL_SAML_ENABLED
+            - name: GOTRUE_SAML_ENABLED
               valueFrom:
                 configMapKeyRef:
                   name: auth-generated-config
-                  key: GOTRUE_EXTERNAL_SAML_ENABLED
-                  
+                  key: GOTRUE_SAML_ENABLED
+
+            # SMTP config (GOTRUE_SMTP_PASS comes from Secret Manager)
+            - name: GOTRUE_SMTP_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-generated-config
+                  key: GOTRUE_SMTP_HOST
+            - name: GOTRUE_SMTP_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-generated-config
+                  key: GOTRUE_SMTP_PORT
+            - name: GOTRUE_SMTP_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-generated-config
+                  key: GOTRUE_SMTP_USER
+            - name: GOTRUE_SMTP_ADMIN_EMAIL
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-generated-config
+                  key: GOTRUE_SMTP_ADMIN_EMAIL
+
             # Additional Security config
             - name: GOTRUE_RATE_LIMIT_HEADER
               valueFrom:
                 configMapKeyRef:
                   name: auth-generated-config
                   key: GOTRUE_RATE_LIMIT_HEADER
+            - name: GOTRUE_RATE_LIMIT_HEADER_POSITION
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-generated-config
+                  key: GOTRUE_RATE_LIMIT_HEADER_POSITION
             - name: GOTRUE_RATE_LIMIT_EMAIL_SENT
               valueFrom:
                 configMapKeyRef:
@@ -339,11 +366,11 @@ spec:
                 configMapKeyRef:
                   name: auth-generated-config
                   key: GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_ENABLED
-            - name: GOTRUE_HOOK_CUSTOM_SMS_PROVIDER_ENABLED
+            - name: GOTRUE_HOOK_SEND_SMS_ENABLED
               valueFrom:
                 configMapKeyRef:
                   name: auth-generated-config
-                  key: GOTRUE_HOOK_CUSTOM_SMS_PROVIDER_ENABLED  
+                  key: GOTRUE_HOOK_SEND_SMS_ENABLED
           volumeMounts:
             - name: secrets-store-volume
               mountPath: "/mnt/secrets"
@@ -352,15 +379,15 @@ spec:
               mountPath: "/env-vars"
         # Cloud SQL Auth Proxy sidecar
         - name: cloudsql-proxy
-          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:latest
-          imagePullPolicy: Always
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.4
+          imagePullPolicy: IfNotPresent
           command:
             - "/cloud-sql-proxy"
             - "--private-ip"
             - "--structured-logs"
             - "--quiet"
             - "--port=5432"
-            - "--address=0.0.0.0"
+            - "--address=127.0.0.1"
             - "project-66012d22-0833-4897-a6e:europe-southwest1:solomon"
           resources:
             requests:

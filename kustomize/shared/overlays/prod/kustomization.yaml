@@ -1,6 +1,5 @@
-# Renders auth-ingress, exactly as kustomize/overlays/prod did before blue/green.
-# KNOWN ISSUE (pre-existing, fix before the first >=1.0 release): the base Ingress carries the dev host and the
-# `auth-ip` static IP that dev-auth-ingress already uses. Give prod its own host (solomonauth.com) and IP first.
+# Renders auth-ingress for prod: its own host, Service and static IP. The base carries the dev values.
+# Before the first prod release, reserve the global static IP `auth-prod-ip` and point solomonauth.com at it.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -8,6 +7,21 @@ resources:
   - ../../base
 
 namespace: solomon
+
+patches:
+  - target:
+      kind: Ingress
+      name: auth-ingress
+    patch: |-
+      - op: replace
+        path: /metadata/annotations/kubernetes.io~1ingress.global-static-ip-name
+        value: auth-prod-ip
+      - op: replace
+        path: /spec/rules/0/host
+        value: solomonauth.com
+      - op: replace
+        path: /spec/rules/0/http/paths/0/backend/service/name
+        value: auth-service-prod
 
 labels:
 - pairs:
