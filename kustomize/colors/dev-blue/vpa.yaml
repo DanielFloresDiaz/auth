@@ -1,0 +1,13 @@
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: dev-auth-vpa
+  namespace: solomon
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    # kustomize does not rewrite VPA targetRef: keep this equal to the rendered Deployment name.
+    name: dev-auth-deployment-blue
+  updatePolicy:
+    updateMode: "Off"

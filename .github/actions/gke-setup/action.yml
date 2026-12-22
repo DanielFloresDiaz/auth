@@ -1,0 +1,70 @@
+# Canonical copy: solomon/.github/actions/gke-setup/action.yml. Every repository that deploys to the
+# cluster vendors a byte-identical copy (`make check-bluegreen-sync` in solomon verifies it).
+name: GKE setup
+description: Authenticate to Google Cloud, point kubectl at the GKE cluster and install kustomize.
+
+inputs:
+  project_id:
+    description: GCP project id
+    required: true
+  workload_identity_provider:
+    description: Workload Identity Federation provider
+    required: true
+  service_account:
+    description: GCP service account email
+    required: true
+  cluster_name:
+    description: GKE cluster name
+    required: true
+  cluster_region:
+    description: GKE cluster region
+    required: true
+  kustomize_version:
+    description: kustomize version to install
+    required: false
+    default: '5.6.0'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up kubectl
+      uses: azure/setup-kubectl@v4
+      with:
+        version: 'latest'
+
+    - name: Authenticate to Google Cloud
+      uses: google-github-actions/auth@v2
+      with:
+        project_id: ${{ inputs.project_id }}
+        workload_identity_provider: ${{ inputs.workload_identity_provider }}
+        service_account: ${{ inputs.service_account }}
+
+    - name: Set up Cloud SDK
+      uses: google-github-actions/setup-gcloud@v2
+      with:
+        project_id: ${{ inputs.project_id }}
+
+    - name: Install gke-gcloud-auth-plugin
+      shell: bash
+      run: |
+        gcloud components install gke-gcloud-auth-plugin --quiet
+        echo 'USE_GKE_GCLOUD_AUTH_PLUGIN=True' >> "$GITHUB_ENV"
+
+    - name: Configure kubectl
+      shell: bash
+      env:
+        CLUSTER_NAME: ${{ inputs.cluster_name }}
+        CLUSTER_REGION: ${{ inputs.cluster_region }}
+        PROJECT_ID: ${{ inputs.project_id }}
+      run: gcloud container clusters get-credentials "$CLUSTER_NAME" --region "$CLUSTER_REGION" --project "$PROJECT_ID"
+
+    - name: Install kustomize
+      shell: bash
+      env:
+        KUSTOMIZE_VERSION: ${{ inputs.kustomize_version }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/kustomize"
+        cd "$RUNNER_TEMP/kustomize"
+        curl -fsSL "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash -s -- "$KUSTOMIZE_VERSION"
+        sudo mv kustomize /usr/local/bin/
+        kustomize version

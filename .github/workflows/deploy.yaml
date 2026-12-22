@@ -1,103 +1,111 @@
+# Blue/green deploy of one released version (solomon/docs/blue-green-deployment.md, "Choosing where a version goes").
+# Manual only. Start it from the Actions tab, with `make deploy VERSION=v1.2.3 TARGET=dev|prod|both`, or through a
+# `Deploy: dev|prod|both` trailer in the annotated release tag (the Release workflow then starts this workflow).
+# target: dev  -> deploy-dev only | prod -> deploy-prod only | both -> deploy-dev, then deploy-prod if dev succeeded.
+# dev:  migrations -> prepare -> deploy idle color -> smoke -> switch -> verify (auto switch-back)
+#       -> shared resources (Ingress) -> retire old color later.
+# prod: migrations -> prepare -> deploy idle color -> smoke, then STOP with the new color idle. Switch traffic
+#       later with `make deploy-switch VERSION=v1.2.3` (the "Blue/green operations" workflow, action switch).
+# Everything is checked out at the version's tag, so its migrations and manifests are the ones applied.
+# Migrations run while the old color still serves traffic, so they must stay backward compatible.
 name: Deploy
+run-name: "Deploy ${{ inputs.version }} → ${{ inputs.target }}"
 
 on:
-  workflow_run:
-    workflows: ["Release"]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version to deploy, e.g. v1.2.3 (its tag and images must exist)
+        type: string
+        required: true
+      target:
+        description: "Where to deploy: dev, prod (stops with the new color idle) or both (dev, then prod)"
+        type: choice
+        options: [dev, prod, both]
+        default: dev
 
 permissions:
   contents: read
+  packages: read # Checks that the version's images exist
   id-token: write # Needed for GCP authentication
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  # Optional repository variable that overrides BG_RETIRE_AFTER_MINUTES of kustomize/bluegreen/*.env.
+  BG_RETIRE_AFTER_MINUTES_OVERRIDE: ${{ vars.BG_RETIRE_AFTER_MINUTES }}
 
 jobs:
-  # Deploy job: Deploys the application to Kubernetes environments.
-  deploy:
-    if: |
-      github.event.workflow_run.conclusion == 'success' &&
-      vars.RUN_DEPLOY == 'true'
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      docker_tag: ${{ steps.resolve.outputs.docker_tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      deploy_dev: ${{ steps.resolve.outputs.deploy_dev }}
+      deploy_prod: ${{ steps.resolve.outputs.deploy_prod }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
-    permissions:
-      contents: read
-      id-token: write # Needed for GCP authentication
+      - name: Log in to GHCR (image checks)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_PAT || github.token }}
 
+      - name: Resolve the version and target
+        id: resolve
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ inputs.target }}
+        run: bash scripts/k8s/deploy-version.sh resolve "$VERSION" "$TARGET"
+
+  deploy-dev:
+    needs: [prepare]
+    if: needs.prepare.outputs.deploy_dev == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: bluegreen-${{ github.repository }}-dev
+      cancel-in-progress: false
+    outputs:
+      old_color: ${{ steps.bg_prepare.outputs.old_color }}
+      old_release: ${{ steps.bg_prepare.outputs.old_release }}
     env:
       GCP_PROJECT_NUMBER: ${{ secrets.GCP_PROJECT_NUMBER }}
       GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
-
+      NAMESPACE: solomon
+      DB_NAME: postgres_auth_dev
+      JOB_NAME: auth-migrate-dev-${{ github.run_id }}-${{ github.run_attempt }}
+      CONFIGMAP_NAME: auth-migrate-dev-cm-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.prepare.outputs.sha }}
 
-      - name: Extract tag
-        id: tag_info
-        run: |
-          # For workflow_run events triggered by a tag push, head_branch contains the tag name
-          TAG=${{ github.event.workflow_run.head_branch }}
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-          echo "Triggered by tag: $TAG"
-
-      - name: Set up kubectl
-        uses: azure/setup-kubectl@v3
-        with:
-          version: 'latest'
-
-      # Authentication with Google Cloud
-      - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+      - name: Set up GKE access
+        uses: ./.github/actions/gke-setup
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
-
-      - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v2
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          cluster_name: ${{ secrets.GKE_CLUSTER_NAME }}
+          cluster_region: ${{ secrets.GKE_CLUSTER_REGION }}
 
       - name: Bind secrets
         run: bash .gcloud/bind-secrets.sh
-
-      - name: Install gke-gcloud-auth-plugin
-        run: |
-          gcloud components install gke-gcloud-auth-plugin
-          echo 'export USE_GKE_GCLOUD_AUTH_PLUGIN=True' >> $GITHUB_ENV
-
-      - name: Determine deployment environment
-        id: deployment_env
-        run: |
-          TAG=${{ steps.tag_info.outputs.tag }}
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-
-          # Remove 'v' prefix if present for version comparison
-          VERSION=${TAG#v}
-
-          echo "deploy_dev=true" >> $GITHUB_OUTPUT
-
-          if [[ $TAG == dev* ]] || [[ $VERSION =~ ^0\. ]]; then
-            echo "environment=dev" >> $GITHUB_OUTPUT
-            echo "deploy_prod=false" >> $GITHUB_OUTPUT
-            echo "Deploying to development environment with tag: $TAG"
-          else
-            echo "environment=prod" >> $GITHUB_OUTPUT
-            echo "deploy_prod=true" >> $GITHUB_OUTPUT
-            echo "Deploying to production environment with tag: $TAG"
-          fi
-
-      - name: Configure kubectl
-        run: |
-          gcloud container clusters get-credentials ${{ secrets.GKE_CLUSTER_NAME }} --region ${{ secrets.GKE_CLUSTER_REGION }} --project ${{ secrets.GCP_PROJECT_ID }}
 
       - name: Ensure base Kubernetes resources exist
         run: |
           kubectl apply -f k8s/serviceaccount.yaml
           kubectl apply -f k8s/app-secrets.yaml
+          kubectl apply -f k8s/liquibase-migrate-sa.yaml
+          kubectl apply -f k8s/liquibase-migrate-secrets.yaml
+          kubectl apply -f k8s/liquibase-diff-sa.yaml
+          kubectl apply -f k8s/liquibase-diff-secrets.yaml
           kubectl apply -f k8s/frontend-config.yaml
           kubectl apply -f k8s/managed-cert.yaml
           kubectl apply -f k8s/backend-config.yaml
@@ -105,113 +113,226 @@ jobs:
       - name: Generate GHCR Secret
         run: python scripts/k8s/generate_ghcr_secret.py -u ${{ github.actor }} -t ${{ secrets.GHCR_PAT }} -n solomon --apply
 
-      - name: Install Kustomize
+      - name: Run dev database migrations (Liquibase + GoTrue)
         run: |
-          mkdir -p /tmp/kustomize_install
-          cd /tmp/kustomize_install
-          curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
-          sudo mv kustomize /usr/local/bin/
-
-      - name: Deploy to dev
-        if: steps.deployment_env.outputs.deploy_dev == 'true'
-        run: |
-          ENV=dev
-          TAG=${{ steps.deployment_env.outputs.tag }}
-
-          # Apply environment specific services
-          kubectl apply -f k8s/services/service-$ENV.yaml
-
-          # Remove "v" prefix if present for Docker image tag
-          DOCKER_TAG=${TAG#v}
-
-          # Create a kustomization overlay to set the image tag
-          cd kustomize/overlays/$ENV
-
-          # Force lowercase for image name to match GHCR and existing manifests
+          set -euo pipefail
+          DOCKER_TAG="${{ needs.prepare.outputs.docker_tag }}"
           REPO_LOWER=$(echo "${{ github.repository }}" | tr 'A-Z' 'a-z')
-          kustomize edit set image ghcr.io/$REPO_LOWER=ghcr.io/$REPO_LOWER:$DOCKER_TAG
+          export AUTH_IMAGE="ghcr.io/${REPO_LOWER}:${DOCKER_TAG}"
+          export RELEASE_TAG="${{ needs.prepare.outputs.tag }}"
 
-          # Show the changes
-          echo "Deploying image with tag: $DOCKER_TAG"
-          cat kustomization.yaml
+          kubectl create configmap "$CONFIGMAP_NAME" \
+            -n "$NAMESPACE" \
+            --from-file=liquibase_migrations \
+            --dry-run=client -o yaml | kubectl apply -f -
 
-          # Apply Kustomize configuration
-          kubectl apply -k .
+          envsubst '${JOB_NAME} ${CONFIGMAP_NAME} ${DB_NAME} ${AUTH_IMAGE} ${RELEASE_TAG}' \
+            < k8s/liquibase-migrate-job.yaml | kubectl apply -f -
 
-          DEPLOYMENT_NAME="dev-auth-deployment"
-          INGRESS_NAME="dev-auth-ingress"
+          status="running"
+          for _ in $(seq 1 120); do
+            succeeded="$(kubectl get job "$JOB_NAME" -n "$NAMESPACE" -o jsonpath='{.status.succeeded}' 2>/dev/null || true)"
+            failed="$(kubectl get job "$JOB_NAME" -n "$NAMESPACE" -o jsonpath='{.status.failed}' 2>/dev/null || true)"
+            if [ "${succeeded:-0}" -ge 1 ]; then
+              status="succeeded"
+              break
+            fi
+            if [ "${failed:-0}" -ge 1 ]; then
+              status="failed"
+              break
+            fi
+            sleep 5
+          done
 
-          echo "Verifying deployment: $DEPLOYMENT_NAME in namespace solomon"
-          kubectl rollout status deployment/$DEPLOYMENT_NAME -n solomon
-
-          DEPLOYED_IMAGE=$(kubectl get deployment/$DEPLOYMENT_NAME -n solomon -o jsonpath='{.spec.template.spec.containers[0].image}')
-          echo "Deployed image: $DEPLOYED_IMAGE"
-
-          if [[ "$DEPLOYED_IMAGE" == *"$DOCKER_TAG"* ]]; then
-            echo "Correct image tag deployed!"
-          else
-            echo "Incorrect image tag deployed!"
+          kubectl logs "job/${JOB_NAME}" -n "$NAMESPACE" --all-containers --prefix=true || true
+          if [ "$status" != "succeeded" ]; then
+            echo "::error::Dev migration Job $JOB_NAME ended with status: $status"
+            kubectl describe job "$JOB_NAME" -n "$NAMESPACE" || true
             exit 1
           fi
 
-          echo "Verifying ingress: $INGRESS_NAME in namespace solomon"
-          if kubectl get ingress $INGRESS_NAME -n solomon > /dev/null 2>&1; then
-            echo "Ingress $INGRESS_NAME exists!"
-          else
-            echo "Ingress $INGRESS_NAME does not exist!"
-            exit 1
-          fi
-
-          echo "Deployment to $ENV environment completed successfully!"
-
-      - name: Deploy to prod
-        if: steps.deployment_env.outputs.deploy_prod == 'true'
+      - name: Cleanup dev migration Job and ConfigMap
+        if: always()
         run: |
-          ENV=prod
-          TAG=${{ steps.deployment_env.outputs.tag }}
+          kubectl delete job "$JOB_NAME" -n "$NAMESPACE" --ignore-not-found=true
+          kubectl delete configmap "$CONFIGMAP_NAME" -n "$NAMESPACE" --ignore-not-found=true
 
-          # Apply environment specific services
-          kubectl apply -f k8s/services/service-$ENV.yaml
+      - name: Prepare blue/green
+        id: bg_prepare
+        run: bash scripts/k8s/bluegreen.sh dev prepare
 
-          # Remove "v" prefix if present for Docker image tag
-          DOCKER_TAG=${TAG#v}
+      - name: Deploy the idle color
+        env:
+          COLOR: ${{ steps.bg_prepare.outputs.target_color }}
+          DOCKER_TAG: ${{ needs.prepare.outputs.docker_tag }}
+        run: bash scripts/k8s/bluegreen.sh dev deploy "$COLOR" "$DOCKER_TAG"
 
-          # Create a kustomization overlay to set the image tag
-          cd kustomize/overlays/$ENV
+      - name: Smoke-test the idle color
+        env:
+          COLOR: ${{ steps.bg_prepare.outputs.target_color }}
+        run: bash scripts/k8s/bluegreen.sh dev smoke "$COLOR"
 
-          # Force lowercase for image name to match GHCR and existing manifests
+      - name: Switch traffic
+        env:
+          COLOR: ${{ steps.bg_prepare.outputs.target_color }}
+          DOCKER_TAG: ${{ needs.prepare.outputs.docker_tag }}
+        run: bash scripts/k8s/bluegreen.sh dev switch "$COLOR" "$DOCKER_TAG"
+
+      - name: Verify (switches back on failure)
+        env:
+          COLOR: ${{ steps.bg_prepare.outputs.target_color }}
+          OLD_COLOR: ${{ steps.bg_prepare.outputs.old_color }}
+        run: bash scripts/k8s/bluegreen.sh dev verify "$COLOR" "$OLD_COLOR"
+
+      - name: Apply shared resources (Ingress)
+        env:
+          DOCKER_TAG: ${{ needs.prepare.outputs.docker_tag }}
+        run: bash scripts/k8s/bluegreen.sh dev apply-shared "$DOCKER_TAG"
+
+      - name: Blue/green status
+        if: always()
+        run: |
+          {
+            echo '### dev blue/green'
+            echo '```'
+            bash scripts/k8s/bluegreen.sh dev status || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  retire-dev:
+    needs: [prepare, deploy-dev]
+    if: needs.deploy-dev.outputs.old_color != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Wait for the rollback window
+        run: sleep "$(( $(bash scripts/k8s/bluegreen.sh dev retire-delay) * 60 ))"
+
+      - name: Set up GKE access
+        uses: ./.github/actions/gke-setup
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+          cluster_name: ${{ secrets.GKE_CLUSTER_NAME }}
+          cluster_region: ${{ secrets.GKE_CLUSTER_REGION }}
+
+      - name: Retire the old color
+        env:
+          OLD_COLOR: ${{ needs.deploy-dev.outputs.old_color }}
+          OLD_RELEASE: ${{ needs.deploy-dev.outputs.old_release }}
+        run: bash scripts/k8s/bluegreen.sh dev retire "$OLD_COLOR" "$OLD_RELEASE"
+
+  deploy-prod:
+    needs: [prepare, deploy-dev]
+    # Runs after a successful dev deploy (target both) or on its own (target prod, deploy-dev skipped).
+    if: ${{ !failure() && !cancelled() && needs.prepare.outputs.deploy_prod == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: bluegreen-${{ github.repository }}-prod
+      cancel-in-progress: false
+    env:
+      GCP_PROJECT_NUMBER: ${{ secrets.GCP_PROJECT_NUMBER }}
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      NAMESPACE: solomon
+      DB_NAME: postgres_auth
+      JOB_NAME: auth-migrate-prod-${{ github.run_id }}-${{ github.run_attempt }}
+      CONFIGMAP_NAME: auth-migrate-prod-cm-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Set up GKE access
+        uses: ./.github/actions/gke-setup
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+          cluster_name: ${{ secrets.GKE_CLUSTER_NAME }}
+          cluster_region: ${{ secrets.GKE_CLUSTER_REGION }}
+
+      - name: Run prod database migrations (Liquibase + GoTrue)
+        run: |
+          set -euo pipefail
+          DOCKER_TAG="${{ needs.prepare.outputs.docker_tag }}"
           REPO_LOWER=$(echo "${{ github.repository }}" | tr 'A-Z' 'a-z')
-          kustomize edit set image ghcr.io/$REPO_LOWER=ghcr.io/$REPO_LOWER:$DOCKER_TAG
+          export AUTH_IMAGE="ghcr.io/${REPO_LOWER}:${DOCKER_TAG}"
+          export RELEASE_TAG="${{ needs.prepare.outputs.tag }}"
 
-          # Show the changes
-          echo "Deploying image with tag: $DOCKER_TAG"
-          cat kustomization.yaml
+          kubectl create configmap "$CONFIGMAP_NAME" \
+            -n "$NAMESPACE" \
+            --from-file=liquibase_migrations \
+            --dry-run=client -o yaml | kubectl apply -f -
 
-          # Apply Kustomize configuration
-          kubectl apply -k .
+          envsubst '${JOB_NAME} ${CONFIGMAP_NAME} ${DB_NAME} ${AUTH_IMAGE} ${RELEASE_TAG}' \
+            < k8s/liquibase-migrate-job.yaml | kubectl apply -f -
 
-          DEPLOYMENT_NAME="auth-deployment"
-          INGRESS_NAME="auth-ingress"
+          status="running"
+          for _ in $(seq 1 120); do
+            succeeded="$(kubectl get job "$JOB_NAME" -n "$NAMESPACE" -o jsonpath='{.status.succeeded}' 2>/dev/null || true)"
+            failed="$(kubectl get job "$JOB_NAME" -n "$NAMESPACE" -o jsonpath='{.status.failed}' 2>/dev/null || true)"
+            if [ "${succeeded:-0}" -ge 1 ]; then
+              status="succeeded"
+              break
+            fi
+            if [ "${failed:-0}" -ge 1 ]; then
+              status="failed"
+              break
+            fi
+            sleep 5
+          done
 
-          echo "Verifying deployment: $DEPLOYMENT_NAME in namespace solomon"
-          kubectl rollout status deployment/$DEPLOYMENT_NAME -n solomon
-
-          DEPLOYED_IMAGE=$(kubectl get deployment/$DEPLOYMENT_NAME -n solomon -o jsonpath='{.spec.template.spec.containers[0].image}')
-          echo "Deployed image: $DEPLOYED_IMAGE"
-
-          if [[ "$DEPLOYED_IMAGE" == *"$DOCKER_TAG"* ]]; then
-            echo "Correct image tag deployed!"
-          else
-            echo "Incorrect image tag deployed!"
+          kubectl logs "job/${JOB_NAME}" -n "$NAMESPACE" --all-containers --prefix=true || true
+          if [ "$status" != "succeeded" ]; then
+            echo "::error::Prod migration Job $JOB_NAME ended with status: $status"
+            kubectl describe job "$JOB_NAME" -n "$NAMESPACE" || true
             exit 1
           fi
 
-          echo "Verifying ingress: $INGRESS_NAME in namespace solomon"
-          if kubectl get ingress $INGRESS_NAME -n solomon > /dev/null 2>&1; then
-            echo "Ingress $INGRESS_NAME exists!"
-          else
-            echo "Ingress $INGRESS_NAME does not exist!"
-            exit 1
-          fi
+      - name: Cleanup prod migration Job and ConfigMap
+        if: always()
+        run: |
+          kubectl delete job "$JOB_NAME" -n "$NAMESPACE" --ignore-not-found=true
+          kubectl delete configmap "$CONFIGMAP_NAME" -n "$NAMESPACE" --ignore-not-found=true
 
-          echo "Deployment to $ENV environment completed successfully!"
+      - name: Prepare blue/green
+        id: bg_prepare
+        run: bash scripts/k8s/bluegreen.sh prod prepare
+
+      - name: Deploy the idle color
+        env:
+          COLOR: ${{ steps.bg_prepare.outputs.target_color }}
+          DOCKER_TAG: ${{ needs.prepare.outputs.docker_tag }}
+        run: bash scripts/k8s/bluegreen.sh prod deploy "$COLOR" "$DOCKER_TAG"
+
+      - name: Smoke-test the idle color
+        env:
+          COLOR: ${{ steps.bg_prepare.outputs.target_color }}
+        run: bash scripts/k8s/bluegreen.sh prod smoke "$COLOR"
+
+      # The deploy stops here: prod traffic moves only on a separate, deliberate switch.
+      - name: Next step - switch prod traffic
+        env:
+          COLOR: ${{ steps.bg_prepare.outputs.target_color }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          {
+            echo "### prod: $TAG is deployed to $COLOR, which is idle"
+            echo 'Test it first if you like:'
+            echo '```'
+            bash scripts/k8s/bluegreen.sh prod manual-check "$COLOR"
+            echo '```'
+            echo 'Then send traffic to it (switch, verify with automatic switch-back, shared resources, retire the old color later):'
+            echo '```'
+            echo "make deploy-switch VERSION=$TAG"
+            echo '```'
+            echo "or run the \"Blue/green operations\" workflow with environment \`prod\`, action \`switch\`, version \`$TAG\`."
+          } >> "$GITHUB_STEP_SUMMARY"

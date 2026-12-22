@@ -41,6 +41,11 @@ TOOL_TARGETS = \
 help: ## Show this help.
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {sub("\\\\n",sprintf("\n%22c"," "), $$2);printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
+# Manual deploys: make deploy VERSION=v1.2.3 TARGET=dev|prod|both, make deploy-switch, make deploy-status, make
+# deploy-runs. Synced from solomon (scripts/k8s/deploy.mk); see solomon/docs/blue-green-deployment.md.
+# Optional (-include): the Dockerfile copies only the Makefile before `make deps`.
+-include scripts/k8s/deploy.mk
+
 all: check-go-version vet sec static build ## Run the tests and build the binary.
 
 build: auth auth-amd64 auth-arm64 auth-darwin-arm64 ## Build the binaries.

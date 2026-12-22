@@ -3,10 +3,11 @@ kind: Kustomization
 
 namespace: solomon
 
+# Colored workload only, rendered through kustomize/colors/<env>-{blue,green} (blue/green).
+# The Ingress lives in kustomize/shared/; the Services in k8s/services/ (applied by scripts/k8s/bluegreen.sh).
 resources:
   - deployment.yaml
-  - ingress.yaml
-  
+
 configMapGenerator:
   - name: auth-generated-config
     literals:

@@ -1,0 +1,13 @@
+# Green slot of prod. Applied by scripts/k8s/bluegreen.sh; never apply kustomize/overlays/* directly.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../overlays/prod
+
+nameSuffix: -green
+
+labels:
+  - pairs:
+      color: green
+    includeSelectors: true

@@ -1,0 +1,16 @@
+# Renders auth-ingress, exactly as kustomize/overlays/prod did before blue/green.
+# KNOWN ISSUE (pre-existing, fix before the first >=1.0 release): the base Ingress carries the dev host and the
+# `auth-ip` static IP that dev-auth-ingress already uses. Give prod its own host (solomonauth.com) and IP first.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+namespace: solomon
+
+labels:
+- pairs:
+    environment: prod
+    tier: prod
+  includeSelectors: true

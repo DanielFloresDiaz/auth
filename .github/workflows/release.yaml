@@ -1,9 +1,15 @@
+# Builds and publishes a release from a version tag (v1.2.3, or v1.2.3-rc.1 for a prerelease). It never deploys by
+# itself: deploys are chosen per version (solomon/docs/blue-green-deployment.md, "Choosing where a version goes").
+# Shortcut: an annotated tag with a `Deploy: dev|prod|both` line, e.g.
+#   git tag -a v1.2.3 -m "Release v1.2.3" -m "Deploy: dev"
+# makes the `request-deploy` job start the Deploy workflow once the image is pushed.
 name: Release
 
 on:
   push:
     tags:
-      - '*'
+      # Version tags only (not `latest`, which the "Create latest release" step moves).
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
     paths-ignore:
       - '**/*.md'
       - '**/*.toml'
@@ -27,13 +33,13 @@ jobs:
     uses: ./.github/workflows/testing.yaml
     secrets: inherit
 
-  # Release job: Builds binaries, Docker image and creates GitHub releases on tags.
+  # Release job: Builds binaries, Docker image and creates GitHub releases on version tags.
   release:
     needs: [testing]
     if: |
       always() &&
       (needs.testing.result == 'success') &&
-      startsWith(github.ref, 'refs/tags/')
+      startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -46,25 +52,16 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Extract version from GitHub tag
       - name: Extract version from Git tag
         id: tag_version
         run: |
-          # Extract the version string from GITHUB_REF (refs/tags/v1.2.3 or refs/tags/1.2.3)
+          # refs/tags/v1.2.3 -> v1.2.3; a "-" (v1.2.3-rc.1) marks a prerelease.
           TAG=${GITHUB_REF#refs/tags/}
-          VERSION=$TAG
-          # Check if this is a dev tag
-          if [[ $TAG == dev* ]]; then
-            IS_DEV_TAG="true"
-            VERSION="dev"  # Fixed tag for all development builds
-          else
-            IS_DEV_TAG="false"
-            VERSION=$TAG
-          fi
-
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "is_dev_tag=$IS_DEV_TAG" >> $GITHUB_OUTPUT
-          echo "Extracted version: $VERSION from tag $TAG (dev tag: $IS_DEV_TAG)"
+          PRERELEASE=false
+          if [[ $TAG == *-* ]]; then PRERELEASE=true; fi
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG (prerelease: $PRERELEASE)"
 
       - name: Build binaries
         run: |
@@ -78,15 +75,12 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # 1.2.3 is the tag the Deploy workflow uses. Prereleases get neither the short tags nor latest.
           tags: |
-            # For dev tags, use a single fixed "dev" tag
-            ${{ steps.tag_version.outputs.is_dev_tag == 'true' && format('type=raw,value={0}', steps.tag_version.outputs.version) || '' }}
-            # For production releases, use semantic versioning tags
-            ${{ steps.tag_version.outputs.is_dev_tag != 'true' && 'type=semver,pattern={{version}}' || '' }}
-            ${{ steps.tag_version.outputs.is_dev_tag != 'true' && 'type=semver,pattern={{major}}.{{minor}}' || '' }}
-            ${{ steps.tag_version.outputs.is_dev_tag != 'true' && 'type=semver,pattern={{major}}' || '' }}
-            ${{ steps.tag_version.outputs.is_dev_tag != 'true' && 'type=raw,value=latest' || '' }}
-            # Always include the commit SHA
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest,enable=${{ steps.tag_version.outputs.prerelease != 'true' }}
             type=sha,format=short
 
       - name: Set up Docker Buildx
@@ -113,12 +107,9 @@ jobs:
             RELEASE_VERSION=${{ steps.tag_version.outputs.version }}
 
       - name: Verify changelog exists for tag
-        if: steps.tag_version.outputs.is_dev_tag != 'true'
         run: test -f "changelogs/${{ steps.tag_version.outputs.version }}.md"
 
-      # Skip release creation for dev tags
       - name: Create Release
-        if: steps.tag_version.outputs.is_dev_tag != 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -129,13 +120,15 @@ jobs:
           name: ${{ github.ref_name }}
           body_path: changelogs/${{ steps.tag_version.outputs.version }}.md
           draft: false
-          prerelease: false
+          prerelease: ${{ steps.tag_version.outputs.prerelease == 'true' }}
           overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Create/update the "latest" GitHub release. Its git tag `latest` does not match the version-tag trigger
+      # above, so it never starts a release or a deploy.
       - name: Create latest release
-        if: steps.tag_version.outputs.is_dev_tag != 'true'
+        if: steps.tag_version.outputs.prerelease != 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -150,3 +143,30 @@ jobs:
           overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Deploy shortcut (solomon/docs/blue-green-deployment.md, "Choosing where a version goes"): if the annotated tag
+  # has a `Deploy: dev|prod|both` line, start the Deploy workflow for this version, exactly as `make deploy` would.
+  # No line (or a lightweight tag): nothing is deployed.
+  request-deploy:
+    needs: [release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Start the Deploy workflow the tag asks for
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          target=$(bash scripts/k8s/deploy-version.sh intent "$TAG")
+          if [ "$target" = none ]; then
+            echo "No \`Deploy:\` line in $TAG, so nothing is deployed. Deploy it with \`make deploy VERSION=$TAG TARGET=dev|prod|both\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          bash scripts/k8s/deploy-version.sh dispatch "$TAG" "$target" --repo "$GITHUB_REPOSITORY"
+          echo "Started Deploy $TAG → $target (from the tag's \`Deploy:\` line)." >> "$GITHUB_STEP_SUMMARY"

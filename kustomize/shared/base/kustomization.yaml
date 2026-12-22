@@ -1,0 +1,9 @@
+# Uncolored resources shared by both blue/green slots. Applied by `scripts/k8s/bluegreen.sh <env> apply-shared`.
+# Object names must not change: renaming the Ingress recreates the GCE load balancer.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: solomon
+
+resources:
+  - ingress.yaml

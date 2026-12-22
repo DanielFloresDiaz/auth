@@ -1,0 +1,247 @@
+# Canonical copy: solomon/scripts/k8s/templates/bluegreen-ops.yaml, synced to .github/workflows/bluegreen-ops.yaml
+# of every deploying repository by `make sync-bluegreen` (solomon/docs/blue-green-deployment.md).
+#
+# Manual blue/green operations. Start it from the Actions tab, or locally:
+#   make deploy-switch VERSION=v1.2.3 [ENV=prod]   send traffic to the idle color that runs v1.2.3
+#   make deploy-status ENV=dev                     show the colors
+# switch:   the step after a prod deploy (the Deploy workflow leaves the new prod color idle). It checks out the
+#           version, finds the idle color running it, switches, verifies (switches back on failure), applies the
+#           shared resources with the version's tag, then retires the old color after the rollback window.
+# rollback: send traffic back to the previous color. retire: scale an idle color to 0. status: show colors.
+name: Blue/green operations
+run-name: "Blue/green ${{ inputs.action }} on ${{ inputs.environment }}${{ inputs.action == 'switch' && format(' → {0}', inputs.version) || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment
+        type: choice
+        options: [dev, prod]
+        default: dev
+      action:
+        description: "status: show colors | switch: send traffic to the idle color running <version> | rollback: send traffic back to the previous color | retire: scale an idle color to 0"
+        type: choice
+        options: [status, switch, rollback, retire]
+        default: status
+      version:
+        description: Version to switch to, e.g. v1.2.3 (switch only)
+        type: string
+        default: ''
+      color:
+        description: Color to retire (retire only)
+        type: choice
+        options: [blue, green, legacy]
+        default: blue
+      release:
+        description: Release the color must still run, or * for any (retire only)
+        type: string
+        default: '*'
+      force:
+        description: Retire before the rollback window has passed (retire only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  # Optional repository variable that overrides BG_RETIRE_AFTER_MINUTES of kustomize/bluegreen/*.env.
+  BG_RETIRE_AFTER_MINUTES_OVERRIDE: ${{ vars.BG_RETIRE_AFTER_MINUTES }}
+
+jobs:
+  dev:
+    if: inputs.environment == 'dev' && inputs.action != 'switch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: bluegreen-${{ github.repository }}-dev
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up GKE access
+        uses: ./.github/actions/gke-setup
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+          cluster_name: ${{ secrets.GKE_CLUSTER_NAME }}
+          cluster_region: ${{ secrets.GKE_CLUSTER_REGION }}
+
+      - name: Run ${{ inputs.action }}
+        env:
+          ACTION: ${{ inputs.action }}
+          COLOR: ${{ inputs.color }}
+          RELEASE: ${{ inputs.release }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          args=("$COLOR" "$RELEASE")
+          if [ "$FORCE" = true ]; then args+=(--force); fi
+          case "$ACTION" in
+            status) ;;
+            rollback) bash scripts/k8s/bluegreen.sh dev rollback ;;
+            retire) bash scripts/k8s/bluegreen.sh dev retire "${args[@]}" ;;
+          esac
+          {
+            echo '### dev blue/green'
+            echo '```'
+            bash scripts/k8s/bluegreen.sh dev status
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  prod:
+    if: inputs.environment == 'prod' && inputs.action != 'switch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: bluegreen-${{ github.repository }}-prod
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up GKE access
+        uses: ./.github/actions/gke-setup
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+          cluster_name: ${{ secrets.GKE_CLUSTER_NAME }}
+          cluster_region: ${{ secrets.GKE_CLUSTER_REGION }}
+
+      - name: Run ${{ inputs.action }}
+        env:
+          ACTION: ${{ inputs.action }}
+          COLOR: ${{ inputs.color }}
+          RELEASE: ${{ inputs.release }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          args=("$COLOR" "$RELEASE")
+          if [ "$FORCE" = true ]; then args+=(--force); fi
+          case "$ACTION" in
+            status) ;;
+            rollback) bash scripts/k8s/bluegreen.sh prod rollback ;;
+            retire) bash scripts/k8s/bluegreen.sh prod retire "${args[@]}" ;;
+          esac
+          {
+            echo '### prod blue/green'
+            echo '```'
+            bash scripts/k8s/bluegreen.sh prod status
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  switch:
+    if: inputs.action == 'switch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: bluegreen-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    outputs:
+      docker_tag: ${{ steps.version.outputs.docker_tag }}
+      sha: ${{ steps.sha.outputs.sha }}
+      old_color: ${{ steps.colors.outputs.old_color }}
+      old_release: ${{ steps.colors.outputs.old_release }}
+    env:
+      ENV_NAME: ${{ inputs.environment }}
+    steps:
+      - name: Check the version
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          v=${VERSION#v}
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::switch needs a version such as v1.2.3, got '$VERSION'"
+            exit 1
+          fi
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          echo "docker_tag=$v" >> "$GITHUB_OUTPUT"
+
+      # The shared resources (Ingress, CronJobs, singletons) are applied from the version being switched to.
+      - name: Checkout the version
+        uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ steps.version.outputs.tag }}
+
+      - name: Record the commit
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up GKE access
+        uses: ./.github/actions/gke-setup
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+          cluster_name: ${{ secrets.GKE_CLUSTER_NAME }}
+          cluster_region: ${{ secrets.GKE_CLUSTER_REGION }}
+
+      - name: Find the idle color running the version
+        id: colors
+        env:
+          DOCKER_TAG: ${{ steps.version.outputs.docker_tag }}
+        run: bash scripts/k8s/bluegreen.sh "$ENV_NAME" idle-color "$DOCKER_TAG"
+
+      - name: Switch traffic
+        if: steps.colors.outputs.target_color != 'none'
+        env:
+          COLOR: ${{ steps.colors.outputs.target_color }}
+          DOCKER_TAG: ${{ steps.version.outputs.docker_tag }}
+        run: bash scripts/k8s/bluegreen.sh "$ENV_NAME" switch "$COLOR" "$DOCKER_TAG"
+
+      - name: Verify (switches back on failure)
+        if: steps.colors.outputs.target_color != 'none'
+        env:
+          COLOR: ${{ steps.colors.outputs.target_color }}
+          OLD_COLOR: ${{ steps.colors.outputs.old_color }}
+        run: bash scripts/k8s/bluegreen.sh "$ENV_NAME" verify "$COLOR" "$OLD_COLOR"
+
+      - name: Apply shared resources
+        env:
+          DOCKER_TAG: ${{ steps.version.outputs.docker_tag }}
+        run: bash scripts/k8s/bluegreen.sh "$ENV_NAME" apply-shared "$DOCKER_TAG"
+
+      - name: Blue/green status
+        if: always()
+        run: |
+          {
+            echo "### $ENV_NAME blue/green after switching to ${{ steps.version.outputs.tag }}"
+            echo '```'
+            bash scripts/k8s/bluegreen.sh "$ENV_NAME" status || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  retire-after-switch:
+    needs: [switch]
+    if: needs.switch.outputs.old_color != 'none' && needs.switch.outputs.old_color != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      ENV_NAME: ${{ inputs.environment }}
+    steps:
+      - name: Checkout the version
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.switch.outputs.sha }}
+
+      - name: Wait for the rollback window
+        run: sleep "$(( $(bash scripts/k8s/bluegreen.sh "$ENV_NAME" retire-delay) * 60 ))"
+
+      - name: Set up GKE access
+        uses: ./.github/actions/gke-setup
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+          cluster_name: ${{ secrets.GKE_CLUSTER_NAME }}
+          cluster_region: ${{ secrets.GKE_CLUSTER_REGION }}
+
+      - name: Retire the old color
+        env:
+          OLD_COLOR: ${{ needs.switch.outputs.old_color }}
+          OLD_RELEASE: ${{ needs.switch.outputs.old_release }}
+        run: bash scripts/k8s/bluegreen.sh "$ENV_NAME" retire "$OLD_COLOR" "$OLD_RELEASE"

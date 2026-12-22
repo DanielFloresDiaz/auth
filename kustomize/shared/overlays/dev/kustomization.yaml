@@ -1,0 +1,16 @@
+# Renders dev-auth-ingress, exactly as kustomize/overlays/dev did before blue/green.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../../base
+
+namespace: solomon
+
+namePrefix: dev-
+
+labels:
+- includeSelectors: true
+  pairs:
+    environment: dev
+    tier: dev
