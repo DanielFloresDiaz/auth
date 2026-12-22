@@ -299,11 +299,14 @@ func (s *Service) RefreshTokenGrant(ctx context.Context, db *storage.Connection,
 
 			// Validate OAuth client consistency between session and current request
 			if session.OAuthClientID != nil && *session.OAuthClientID != uuid.Nil {
-				// Session has an OAuth client, current request must have matching client
+				// Session has an OAuth client, current request must have matching client.
+				// The product frontends refresh handed-off sessions with supabase-js, which
+				// cannot send a client_id, so the public handoff client may omit it.
 				if params.ClientID == nil || *params.ClientID == uuid.Nil {
-					return apierrors.NewOAuthError("invalid_client", "Client authentication required for OAuth session")
-				}
-				if *params.ClientID != *session.OAuthClientID {
+					if !config.OAuthServer.IsHandoffClient(session.OAuthClientID) {
+						return apierrors.NewOAuthError("invalid_client", "Client authentication required for OAuth session")
+					}
+				} else if *params.ClientID != *session.OAuthClientID {
 					return apierrors.NewOAuthError("invalid_client", "Client does not match the session's OAuth client")
 				}
 				sessionClientID = session.OAuthClientID

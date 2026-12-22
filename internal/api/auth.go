@@ -47,21 +47,11 @@ func (a *API) requireAuthenticationAllowHandoffClient(w http.ResponseWriter, r *
 		return ctx, err
 	}
 
-	if session := getSession(ctx); session != nil && session.IsOAuthClientSession() && !a.isHandoffClientSession(session) {
+	if session := getSession(ctx); session != nil && session.IsOAuthClientSession() && !a.config.OAuthServer.IsHandoffClient(session.OAuthClientID) {
 		return ctx, oauthClientTokenNotAllowedError()
 	}
 
 	return ctx, nil
-}
-
-// isHandoffClientSession reports whether the session was issued to the configured handoff client.
-// A missing or malformed client ID matches nothing.
-func (a *API) isHandoffClientSession(session *models.Session) bool {
-	handoffClientID, err := uuid.FromString(strings.TrimSpace(a.config.OAuthServer.HandoffClientID))
-	if err != nil || handoffClientID == uuid.Nil {
-		return false
-	}
-	return session.IsOAuthClientSession() && *session.OAuthClientID == handoffClientID
 }
 
 // authenticateBearerToken verifies the bearer token, loads the user and session it

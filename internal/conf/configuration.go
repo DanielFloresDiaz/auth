@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gobwas/glob"
+	"github.com/gofrs/uuid"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/sirupsen/logrus"
@@ -90,6 +91,16 @@ type OAuthServerConfiguration struct {
 	HandoffRedirectURIs []string `json:"handoff_redirect_uris" envconfig:"HANDOFF_REDIRECT_URIS"`
 	// Placeholder for now, for (near) future extensibility
 	DefaultScope string `json:"default_scope" split_words:"true" default:"email"`
+}
+
+// IsHandoffClient reports whether clientID is the configured handoff client.
+// An empty or malformed HandoffClientID matches nothing.
+func (c *OAuthServerConfiguration) IsHandoffClient(clientID *uuid.UUID) bool {
+	handoffClientID, err := uuid.FromString(strings.TrimSpace(c.HandoffClientID))
+	if err != nil || handoffClientID == uuid.Nil {
+		return false
+	}
+	return clientID != nil && *clientID == handoffClientID
 }
 
 type AnonymousProviderConfiguration struct {
