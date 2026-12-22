@@ -68,7 +68,8 @@ func findOrganization(tx *storage.Connection, query string, args ...interface{})
 }
 
 // FindOrganizationZDR returns the zero-data-retention flag for an organization.
-// Missing organizations default to false.
+// Users without an organization get false. An organization that cannot be read (missing row, or hidden by
+// row level security) is an error, so a token never silently says zdr=false for a ZDR organization.
 func FindOrganizationZDR(tx *storage.Connection, organization_id uuid.UUID) (bool, error) {
 	if organization_id == uuid.Nil {
 		return false, nil
@@ -78,7 +79,7 @@ func FindOrganizationZDR(tx *storage.Connection, organization_id uuid.UUID) (boo
 		return false, err
 	}
 	if org == nil {
-		return false, nil
+		return false, errors.Errorf("organization %s not found when resolving zdr", organization_id)
 	}
 	return org.ZDR, nil
 }
